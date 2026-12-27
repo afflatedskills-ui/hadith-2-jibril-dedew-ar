@@ -20,8 +20,6 @@
   const btnFwd5 = document.getElementById("btn-fwd-5");
   const btnSpeed = document.getElementById("btn-speed");
 
-  const toggleMs = document.getElementById("toggle-ms");
-  const toggleEn = document.getElementById("toggle-en");
   const toggleVowels = document.getElementById("toggle-vowels");
   const toggleNotes = document.getElementById("toggle-notes");
   const toggleAutoscroll = document.getElementById("toggle-autoscroll");
@@ -86,8 +84,6 @@
   let notesToggleToken = 0;
 
   const state = {
-    showMs: true,
-    showEn: true,
     fullVowels: false,
     showNotes: false,
     autoScroll: true,
@@ -515,7 +511,7 @@
       const targets = segmentNoteTargets[segIdx];
       if (!segNotes || !targets) continue;
 
-      for (const field of ["ar", "ms", "en"]) {
+      for (const field of ["ar"]) {
         const list = segNotes[field];
         const target = targets[field];
         if (!Array.isArray(list) || !list.length || !target) continue;
@@ -581,11 +577,7 @@
   }
 
   function applyBodyClasses() {
-    document.body.classList.toggle("show-ms", state.showMs);
-    document.body.classList.toggle("show-en", state.showEn);
     document.body.classList.toggle("show-notes", state.showNotes);
-    toggleMs.setAttribute("aria-pressed", String(state.showMs));
-    toggleEn.setAttribute("aria-pressed", String(state.showEn));
     toggleNotes.setAttribute("aria-pressed", String(state.showNotes));
     toggleAutoscroll.setAttribute("aria-pressed", String(state.autoScroll));
     toggleChunkMode.setAttribute("aria-pressed", String(state.singleChunk));
@@ -805,19 +797,8 @@
       card.appendChild(header);
       card.appendChild(arBlock);
 
-      // Translations
-      const trans = document.createElement("div");
-      trans.className = "translations";
-      const msRendered = renderAnnotatedParagraph(seg.ms, "BM", "translation-ms", "ms");
-      const enRendered = renderAnnotatedParagraph(seg.en, "EN", "translation-en", "en");
-      trans.appendChild(msRendered.el);
-      trans.appendChild(enRendered.el);
-      card.appendChild(trans);
-
       segmentNoteTargets.push({
         ar: { container: arBlock, anchors: arAnchors },
-        ms: { container: msRendered.el, anchors: msRendered.anchors },
-        en: { container: enRendered.el, anchors: enRendered.anchors },
       });
 
       segFrag.appendChild(card);
@@ -1365,8 +1346,6 @@
   }
 
   // Display & mode toggles
-  toggleMs.addEventListener("click", () => { state.showMs = !state.showMs; applyBodyClasses(); });
-  toggleEn.addEventListener("click", () => { state.showEn = !state.showEn; applyBodyClasses(); });
   toggleVowels.addEventListener("click", toggleVowelsMode);
   toggleNotes.addEventListener("click", toggleNotesMode);
   toggleAutoscroll.addEventListener("click", () => { state.autoScroll = !state.autoScroll; applyBodyClasses(); });

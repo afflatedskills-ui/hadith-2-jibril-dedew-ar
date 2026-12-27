@@ -38,13 +38,8 @@ test("data/transcript.json strips id, vf, and t === 'n' entries while keeping co
       }
     }
 
-    for (const field of ["ms", "en"]) {
-      for (const item of seg[field]) {
-        if (item.t === "n") noteCount++;
-        if ("id" in item) idCount++;
-        if ("vf" in item) vfCount++;
-      }
-    }
+    assert.equal("ms" in seg, false, "Arabic-only transcript must not contain ms");
+    assert.equal("en" in seg, false, "Arabic-only transcript must not contain en");
   }
 
   assert.equal(wordCount, 795, "Expected 795 core Arabic words");
@@ -62,7 +57,7 @@ test("data/transcript-vowels.json has 795 full-vowel strings aligned with word c
   }
 });
 
-test("data/transcript-notes.json has 260 visual notes with valid insertion offsets", () => {
+test("data/transcript-notes.json has 82 Arabic visual notes with valid insertion offsets", () => {
   assert.ok(Array.isArray(notes), "Expected notes payload to be an array");
   assert.equal(notes.length, transcript.segments.length, "Expected one notes bucket per segment");
 
@@ -70,7 +65,7 @@ test("data/transcript-notes.json has 260 visual notes with valid insertion offse
   for (let segIdx = 0; segIdx < notes.length; segIdx++) {
     const seg = transcript.segments[segIdx];
     const bucket = notes[segIdx];
-    for (const field of ["ar", "ms", "en"]) {
+    for (const field of ["ar"]) {
       assert.ok(Array.isArray(bucket[field]), `Expected array for segment ${segIdx}.${field}`);
       const maxOffset = seg[field].length;
       for (const entry of bucket[field]) {
@@ -86,7 +81,7 @@ test("data/transcript-notes.json has 260 visual notes with valid insertion offse
     }
   }
 
-  assert.equal(totalNotes, 260, "Expected 260 total visual notes");
+  assert.equal(totalNotes, 82, "Expected 82 Arabic visual notes");
 });
 
 test("index.html does not preload optional vowels or notes JSON assets", () => {
