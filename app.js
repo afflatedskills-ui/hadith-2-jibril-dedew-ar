@@ -44,8 +44,9 @@
   const LOOP_TAIL_PAD = 0.12;
 
   let data = null;
-  let words = []; // Flat sorted array: { idx, segIdx, s, e, el, v }
+  let words = []; // Flat sorted array: { idx, segIdx, s, e, el, v, vf }
   let segmentEls = [];
+  let segmentNoteTargets = []; // Per-segment { ar, ms, en } DOM containers and anchor nodes
   let chunkPillEls = [];
   let segmentLoopBtns = [];
   let segmentQuoteLoopBtns = [];
@@ -62,6 +63,12 @@
   let pendingSeekHandler = null;
   let pendingSeekTarget = null;
   let pendingSeekToken = 0;
+  let vowelsPromise = null;
+  let vowelsLoaded = false;
+  let vowelsToggleToken = 0;
+  let notesPromise = null;
+  let notesHydrated = false;
+  let notesToggleToken = 0;
 
   const state = {
     showMs: true,
@@ -351,6 +358,137 @@
     }
   }
 
+  function ensureFullVowels() {
+    if (vowelsLoaded) return Promise.resolve();
+    if (!vowelsPromise) {
+      vowelsPromise = fetch("data/transcript-vowels.json")
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((list) => {
+          if (!Array.isArray(list)) throw new Error("Invalid vowels payload");
+          for (let i = 0; i < words.length && i < list.length; i++) {
+            words[i].vf = list[i];
+          }
+          vowelsLoaded = true;
+        })
+        .catch((err) => {
+          vowelsPromise = null;
+          throw err;
+        });
+    }
+    return vowelsPromise;
+  }
+
+  function toggleVowelsMode() {
+    if (!data) return;
+    const token = ++vowelsToggleToken;
+    const next = !state.fullVowels;
+    state.fullVowels = next;
+
+    if (!next) {
+      applyVowelMode();
+      announce("Standard Arabic reader enabled");
+      return;
+    }
+
+    if (vowelsLoaded) {
+      applyVowelMode();
+      announce("Full Arabic vowels enabled");
+      return;
+    }
+
+    if (toggleVowels) {
+      toggleVowels.setAttribute("aria-pressed", "true");
+    }
+
+    ensureFullVowels()
+      .then(() => {
+        if (token !== vowelsToggleToken || !state.fullVowels) return;
+        applyVowelMode();
+        announce("Full Arabic vowels enabled");
+      })
+      .catch(() => {
+        if (token !== vowelsToggleToken) return;
+        state.fullVowels = false;
+        applyVowelMode();
+        announce("Failed to load full Arabic vowels.");
+      });
+  }
+
+  function hydrateVisualNotes(notesBySegment) {
+    if (notesHydrated) return;
+    for (let segIdx = 0; segIdx < notesBySegment.length; segIdx++) {
+      const segNotes = notesBySegment[segIdx];
+      const targets = segmentNoteTargets[segIdx];
+      if (!segNotes || !targets) continue;
+
+      for (const field of ["ar", "ms", "en"]) {
+        const list = segNotes[field];
+        const target = targets[field];
+        if (!Array.isArray(list) || !list.length || !target) continue;
+
+        for (let j = 0; j < list.length; j++) {
+          const entry = list[j];
+          const anchor = target.anchors[entry.i] ?? null;
+          const note = document.createElement("span");
+          note.className = "visual-note";
+          note.textContent = `[${entry.v}]`;
+          target.container.insertBefore(note, anchor);
+          target.container.insertBefore(document.createTextNode(" "), anchor);
+        }
+      }
+    }
+    notesHydrated = true;
+  }
+
+  function ensureVisualNotes() {
+    if (notesHydrated) return Promise.resolve();
+    if (!notesPromise) {
+      notesPromise = fetch("data/transcript-notes.json")
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((notesBySegment) => {
+          if (!Array.isArray(notesBySegment)) throw new Error("Invalid notes payload");
+          hydrateVisualNotes(notesBySegment);
+        })
+        .catch((err) => {
+          notesPromise = null;
+          throw err;
+        });
+    }
+    return notesPromise;
+  }
+
+  function toggleNotesMode() {
+    if (!data) return;
+    const token = ++notesToggleToken;
+    const next = !state.showNotes;
+    state.showNotes = next;
+
+    if (!next || notesHydrated) {
+      applyBodyClasses();
+      return;
+    }
+
+    toggleNotes.setAttribute("aria-pressed", "true");
+
+    ensureVisualNotes()
+      .then(() => {
+        if (token !== notesToggleToken || !state.showNotes) return;
+        applyBodyClasses();
+      })
+      .catch(() => {
+        if (token !== notesToggleToken) return;
+        state.showNotes = false;
+        applyBodyClasses();
+        announce("Failed to load visual notes.");
+      });
+  }
+
   function applyBodyClasses() {
     document.body.classList.toggle("show-ms", state.showMs);
     document.body.classList.toggle("show-en", state.showEn);
@@ -399,28 +537,29 @@
     tag.textContent = tagLabel;
     p.appendChild(tag);
 
+    const anchors = [];
     for (const item of items) {
-      if (item.t === "n") {
-        const note = document.createElement("span");
-        note.className = "visual-note";
-        note.textContent = `[${item.v}]`;
-        p.appendChild(note);
-        p.appendChild(document.createTextNode(" "));
-      } else {
-        p.appendChild(document.createTextNode(item.v + " "));
-      }
+      if (item.t === "n") continue;
+      const textNode = document.createTextNode(item.v + " ");
+      p.appendChild(textNode);
+      anchors.push(textNode);
     }
-    return p;
+    return { el: p, anchors };
   }
 
   function renderTranscript(transcript) {
     data = transcript;
     words = [];
     segmentEls = [];
+    segmentNoteTargets = [];
     chunkPillEls = [];
     segmentLoopBtns = [];
     segmentQuoteLoopBtns = [];
     segmentQuotes = [];
+    vowelsPromise = null;
+    vowelsLoaded = false;
+    notesPromise = null;
+    notesHydrated = false;
 
     audio.src = data.audio_src;
     seekSlider.max = String(data.duration);
@@ -490,23 +629,21 @@
       arBlock.lang = "ar";
       arBlock.dir = "rtl";
 
+      const arAnchors = [];
       const quotesInSeg = [];
       let inQuote = false;
       let currentQuoteStart = null;
 
       for (const item of seg.ar) {
         if (item.t === "n") {
-          const note = document.createElement("span");
-          note.className = "visual-note";
-          note.textContent = `[${item.v}]`;
-          arBlock.appendChild(note);
-          arBlock.appendChild(document.createTextNode(" "));
+          continue;
         } else if (item.t === "p") {
           const punct = document.createElement("span");
           punct.className = "sep-punct";
           punct.textContent = item.v;
           arBlock.appendChild(punct);
           arBlock.appendChild(document.createTextNode(" "));
+          arAnchors.push(punct);
         } else {
           const wordIndex = words.length;
           const startsQuote = item.v.includes("«");
@@ -518,19 +655,19 @@
 
           const span = document.createElement("span");
           span.className = inQuote ? "word is-quote" : "word";
-          const displayText = state.fullVowels && item.vf ? item.vf : item.v;
-          renderWordContent(span, displayText);
+          renderWordContent(span, item.v);
           span.dataset.widx = String(wordIndex);
           span.addEventListener("click", () => handleWordClick(wordIndex));
           arBlock.appendChild(span);
           arBlock.appendChild(document.createTextNode(" "));
+          arAnchors.push(span);
           words.push({
             idx: wordIndex,
             segIdx,
             s: item.s,
             e: item.e,
             v: item.v,
-            vf: item.vf || item.v,
+            vf: item.vf || null,
             el: span,
           });
           if (endsQuote) {
@@ -580,9 +717,17 @@
       // Translations
       const trans = document.createElement("div");
       trans.className = "translations";
-      trans.appendChild(renderAnnotatedParagraph(seg.ms, "BM", "translation-ms", "ms"));
-      trans.appendChild(renderAnnotatedParagraph(seg.en, "EN", "translation-en", "en"));
+      const msRendered = renderAnnotatedParagraph(seg.ms, "BM", "translation-ms", "ms");
+      const enRendered = renderAnnotatedParagraph(seg.en, "EN", "translation-en", "en");
+      trans.appendChild(msRendered.el);
+      trans.appendChild(enRendered.el);
       card.appendChild(trans);
+
+      segmentNoteTargets.push({
+        ar: { container: arBlock, anchors: arAnchors },
+        ms: { container: msRendered.el, anchors: msRendered.anchors },
+        en: { container: enRendered.el, anchors: enRendered.anchors },
+      });
 
       segFrag.appendChild(card);
       segmentEls.push(card);
@@ -994,8 +1139,8 @@
   // Display & mode toggles
   toggleMs.addEventListener("click", () => { state.showMs = !state.showMs; applyBodyClasses(); });
   toggleEn.addEventListener("click", () => { state.showEn = !state.showEn; applyBodyClasses(); });
-  toggleVowels.addEventListener("click", () => { state.fullVowels = !state.fullVowels; applyVowelMode(); announce(state.fullVowels ? "Full Arabic vowels enabled" : "Standard Arabic reader enabled"); });
-  toggleNotes.addEventListener("click", () => { state.showNotes = !state.showNotes; applyBodyClasses(); });
+  toggleVowels.addEventListener("click", toggleVowelsMode);
+  toggleNotes.addEventListener("click", toggleNotesMode);
   toggleAutoscroll.addEventListener("click", () => { state.autoScroll = !state.autoScroll; applyBodyClasses(); });
   toggleChunkMode.addEventListener("click", () => {
     state.singleChunk = !state.singleChunk;
@@ -1113,9 +1258,7 @@
       loopQuoteInChunk(activeSegIdx);
     } else if (key === "v") {
       e.preventDefault();
-      state.fullVowels = !state.fullVowels;
-      applyVowelMode();
-      announce(state.fullVowels ? "Full Arabic vowels enabled" : "Standard Arabic reader enabled");
+      toggleVowelsMode();
     }
   });
 
