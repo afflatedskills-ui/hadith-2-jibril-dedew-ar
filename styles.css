@@ -299,23 +299,6 @@ h1 {
   gap: 0.4rem;
 }
 
-@media (max-width: 640px) {
-  .controls-toolbar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: 0.1rem;
-  }
-  .controls-toolbar::-webkit-scrollbar {
-    display: none;
-  }
-  .controls-toolbar .chip {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-}
-
 .chip {
   appearance: none;
   border: 1px solid var(--border);
@@ -1039,4 +1022,28 @@ kbd {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-contrast);
+}
+
+/* Unpin chrome and wrap chunk strip on short viewports (e.g. 400% zoom or 200% text resize) */
+@media (max-height: 34em) {
+  html {
+    scroll-padding-top: 0;
+    scroll-padding-bottom: 0;
+  }
+
+  body,
+  body.has-loop-bar {
+    padding-bottom: 0;
+  }
+
+  .sticky-controls,
+  .player-dock {
+    position: static;
+    box-shadow: none;
+  }
+
+  .chunk-strip {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
 }

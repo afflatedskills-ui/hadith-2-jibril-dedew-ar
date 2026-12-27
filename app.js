@@ -783,7 +783,9 @@
       activeSegIdx = segIdx;
       activeChunkBadge.textContent = `Chunk ${segIdx + 1} / ${data.segments.length}`;
 
-      chunkPillEls[segIdx]?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+      if (isPinnedElement(stickyControls)) {
+        chunkPillEls[segIdx]?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+      }
 
       if (shouldScroll && state.autoScroll) {
         segmentEls[segIdx].scrollIntoView({ behavior: "smooth", block: "center" });
@@ -792,6 +794,12 @@
         updateLoopVisuals();
       }
     }
+  }
+
+  function isPinnedElement(el) {
+    if (!el) return false;
+    const pos = getComputedStyle(el).position;
+    return pos === "sticky" || pos === "fixed";
   }
 
   function updateSpokenStyling(wordIdx, segIdx) {
@@ -807,9 +815,13 @@
       if (state.autoScroll && !audio.paused) {
         const rect = w.el.getBoundingClientRect();
         const vh = window.innerHeight;
-        const topClear = stickyControls ? stickyControls.getBoundingClientRect().bottom + 14 : 70;
-        const dockTop = playerDock ? playerDock.getBoundingClientRect().top : 0;
-        const bottomClear = dockTop > 0 ? dockTop - 14 : vh - 180;
+        const stickyPinned = isPinnedElement(stickyControls);
+        const dockPinned = isPinnedElement(playerDock);
+        const topClear = stickyPinned
+          ? Math.max(14, stickyControls.getBoundingClientRect().bottom + 14)
+          : 14;
+        const dockTop = dockPinned ? playerDock.getBoundingClientRect().top : vh;
+        const bottomClear = dockPinned && dockTop > 0 ? dockTop - 14 : vh - 14;
         if (rect.top < topClear || rect.bottom > bottomClear) {
           w.el.scrollIntoView({ behavior: "smooth", block: "center" });
         }
