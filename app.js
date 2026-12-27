@@ -39,6 +39,11 @@
   const btnLoopRepick = document.getElementById("btn-loop-repick");
   const btnLoopClear = document.getElementById("btn-loop-clear");
 
+  const playerAlert = document.getElementById("player-alert");
+  const playerAlertText = document.getElementById("player-alert-text");
+  const btnAlertRetry = document.getElementById("btn-alert-retry");
+  const btnAlertDismiss = document.getElementById("btn-alert-dismiss");
+
   const SPEEDS = [0.75, 1, 1.15, 1.25, 1.5];
   const THEMES = ["auto", "light", "dark"];
   const LOOP_TAIL_PAD = 0.12;
@@ -63,6 +68,16 @@
   let pendingSeekHandler = null;
   let pendingSeekTarget = null;
   let pendingSeekToken = 0;
+  let lastRequestedSeekSec = null;
+  let statusTimerId = null;
+  let statusToken = 0;
+  let alertTimerId = null;
+  let alertToken = 0;
+  let activeAlertRetry = null;
+  let activeAlertSource = null;
+  let lastAudioErrorAt = 0;
+  let audioLoadFailed = false;
+  let transcriptLoadToken = 0;
   let vowelsPromise = null;
   let vowelsLoaded = false;
   let vowelsToggleToken = 0;
@@ -121,8 +136,84 @@
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
 
-  function announce(msg) {
-    liveStatus.textContent = msg;
+  function announceStatus(msg) {
+    if (!liveStatus) return;
+    if (statusTimerId !== null) {
+      clearTimeout(statusTimerId);
+      statusTimerId = null;
+    }
+    const token = ++statusToken;
+    liveStatus.textContent = "";
+    if (!msg) return;
+    statusTimerId = setTimeout(() => {
+      if (token !== statusToken) return;
+      statusTimerId = null;
+      liveStatus.textContent = msg;
+    }, 50);
+  }
+
+  function announceAlert(msg, options = {}) {
+    if (!playerAlert || !playerAlertText) return;
+    const {
+      onRetry = null,
+      dismissible = true,
+      retryLabel = "Retry",
+      source = null,
+    } = options;
+
+    if (alertTimerId !== null) {
+      clearTimeout(alertTimerId);
+      alertTimerId = null;
+    }
+    const token = ++alertToken;
+
+    activeAlertRetry = typeof onRetry === "function" ? onRetry : null;
+    activeAlertSource = source;
+
+    if (btnAlertRetry) {
+      btnAlertRetry.textContent = retryLabel;
+      btnAlertRetry.hidden = !activeAlertRetry;
+    }
+    if (btnAlertDismiss) {
+      btnAlertDismiss.hidden = !dismissible;
+    }
+
+    const wasVisibleWithSameText = !playerAlert.hidden && playerAlertText.textContent === msg;
+    playerAlert.hidden = false;
+    document.body.classList.add("has-player-alert");
+    document.documentElement.classList.add("has-player-alert");
+
+    if (wasVisibleWithSameText) {
+      playerAlertText.textContent = "";
+      alertTimerId = setTimeout(() => {
+        if (token !== alertToken) return;
+        alertTimerId = null;
+        playerAlertText.textContent = msg;
+        syncChromeOffsets();
+      }, 50);
+    } else {
+      playerAlertText.textContent = msg;
+    }
+
+    syncChromeOffsets();
+  }
+
+  function clearAlert() {
+    if (alertTimerId !== null) {
+      clearTimeout(alertTimerId);
+      alertTimerId = null;
+    }
+    alertToken += 1;
+    activeAlertRetry = null;
+    activeAlertSource = null;
+
+    if (playerAlertText) playerAlertText.textContent = "";
+    if (btnAlertRetry) btnAlertRetry.hidden = true;
+    if (playerAlert) playerAlert.hidden = true;
+
+    document.body.classList.remove("has-player-alert");
+    document.documentElement.classList.remove("has-player-alert");
+    syncChromeOffsets();
   }
 
   function getAudioDuration() {
@@ -238,7 +329,7 @@
     state.loopChunk = false;
     state.loopCount = 1;
     updateLoopVisuals();
-    if (!silent) announce("Loop cleared");
+    if (!silent) announceStatus("Loop cleared");
   }
 
   function startWordRangePick() {
@@ -250,7 +341,7 @@
     state.pickStartIdx = null;
     state.loopCount = 1;
     updateLoopVisuals();
-    announce("Tap the first Arabic word to start looping");
+    announceStatus("Tap the first Arabic word to start looping");
   }
 
   function setWordRangeLoop(startIdx, endIdx, label = "", quoteMeta = null) {
@@ -273,7 +364,7 @@
     setActiveSegment(words[a].segIdx, false);
     updateSpokenStyling(a, words[a].segIdx);
     seekTo(words[a].s, true);
-    announce(`Looping ${b - a + 1} words from ${formatTime(words[a].s)} to ${formatTime(words[b].e)}`);
+    announceStatus(`Looping ${b - a + 1} words from ${formatTime(words[a].s)} to ${formatTime(words[b].e)}`);
   }
 
   function loopChunkAt(segIdx) {
@@ -297,13 +388,13 @@
     setActiveSegment(segIdx, true);
     updateLoopVisuals();
     seekTo(data.segments[segIdx].s, true);
-    announce(`Looping Chunk ${segIdx + 1}`);
+    announceStatus(`Looping Chunk ${segIdx + 1}`);
   }
 
   function loopQuoteInChunk(segIdx) {
     const quotes = segmentQuotes[segIdx];
     if (!quotes || !quotes.length) {
-      announce(`No quote found in Chunk ${segIdx + 1}`);
+      announceStatus(`No quote found in Chunk ${segIdx + 1}`);
       return;
     }
     let nextPos = 0;
@@ -523,7 +614,7 @@
     audio.playbackRate = rate;
     btnSpeed.textContent = `${rate}×`;
     btnSpeed.setAttribute("aria-label", `Playback speed ${rate}x`);
-    announce(`Playback speed ${rate}x`);
+    announceStatus(`Playback speed ${rate}x`);
   }
 
   function renderAnnotatedParagraph(items, tagLabel, cssClass, lang) {
@@ -738,6 +829,8 @@
     setActiveSegment(0, false);
     updateLoopVisuals();
     setupMediaSession();
+    clearAlert();
+    announceStatus(`Transcript loaded, ${data.segments.length} chunks ready`);
   }
 
   function findWordIndexAtTime(t) {
@@ -838,12 +931,15 @@
     }
     audio.currentTime = bounds.start;
     if (audio.paused) {
-      audio.play().catch(() => {});
+      safePlay();
     }
   }
 
   function syncUI() {
     if (!data) return;
+    if ((audio.readyState < 1 && pendingSeekTarget !== null) || audioLoadFailed || audio.error) {
+      return;
+    }
     const t = audio.currentTime;
 
     // Handle endless loop (word range takes priority over chunk loop) or single-chunk stop
@@ -907,18 +1003,109 @@
     }
   }
 
+  function getAudioErrorMessage(err) {
+    if (err && err.name === "NotAllowedError") {
+      return "Playback was blocked by your browser. Tap Retry or Play to start audio.";
+    }
+    const mediaCode = audio.error ? audio.error.code : null;
+    if (mediaCode === 1) {
+      return "Audio loading was interrupted. Tap Retry to try again.";
+    }
+    if (mediaCode === 2) {
+      return "Network error while loading audio. Check your connection and retry.";
+    }
+    if (mediaCode === 3) {
+      return "Audio could not be decoded. Tap Retry to reload.";
+    }
+    if (mediaCode === 4 || (err && err.name === "NotSupportedError")) {
+      return "Audio failed to load. Check your connection and retry.";
+    }
+    return "Audio playback failed. Check your connection and retry.";
+  }
+
+  function clearPendingSeek() {
+    if (pendingSeekHandler) {
+      audio.removeEventListener("loadedmetadata", pendingSeekHandler);
+      pendingSeekHandler = null;
+    }
+    pendingSeekTarget = null;
+    pendingSeekToken += 1;
+  }
+
+  function handleAudioError(err) {
+    if (err && err.name === "AbortError") return;
+
+    const retryTarget = pendingSeekTarget !== null
+      ? pendingSeekTarget
+      : (lastRequestedSeekSec !== null ? lastRequestedSeekSec : audio.currentTime);
+
+    audioLoadFailed = true;
+    clearPendingSeek();
+    stopRafLoop();
+    updatePlayButton();
+
+    const now = performance.now();
+    if (now - lastAudioErrorAt < 300 && playerAlert && !playerAlert.hidden && activeAlertSource === "audio") {
+      return;
+    }
+    lastAudioErrorAt = now;
+
+    const message = getAudioErrorMessage(err);
+    announceAlert(message, {
+      source: "audio",
+      onRetry: () => {
+        audioLoadFailed = false;
+        audio.load();
+        if (Number.isFinite(retryTarget) && retryTarget > 0) {
+          seekTo(retryTarget, true);
+        } else {
+          safePlay();
+        }
+      },
+    });
+  }
+
+  function safePlay(onResolved) {
+    audioLoadFailed = false;
+    let playPromise;
+    try {
+      playPromise = audio.play();
+    } catch (err) {
+      handleAudioError(err);
+      return;
+    }
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise.then(
+        () => {
+          if (typeof onResolved === "function") onResolved();
+        },
+        (err) => {
+          if (err && err.name === "AbortError") return;
+          handleAudioError(err);
+        }
+      );
+    } else if (typeof onResolved === "function") {
+      onResolved();
+    }
+  }
+
   function seekTo(targetSec, autoplay) {
     const clamped = Math.max(0, targetSec);
+    lastRequestedSeekSec = clamped;
     if (pendingSeekHandler) {
       audio.removeEventListener("loadedmetadata", pendingSeekHandler);
       pendingSeekHandler = null;
     }
     const token = ++pendingSeekToken;
+    if (audioLoadFailed || audio.error) {
+      audioLoadFailed = false;
+      audio.load();
+    }
     if (audio.readyState >= 1) {
       pendingSeekTarget = null;
       audio.currentTime = clamped;
       syncUI();
-      if (autoplay) audio.play().catch(() => {});
+      if (autoplay) safePlay();
       return;
     }
     pendingSeekTarget = clamped;
@@ -932,12 +1119,12 @@
     audio.addEventListener("loadedmetadata", applySeek, { once: true });
     if (autoplay) {
       // Trigger play synchronously inside user gesture for iOS Safari
-      audio.play().then(() => {
+      safePlay(() => {
         if (token === pendingSeekToken && Math.abs(audio.currentTime - clamped) > 0.35) {
           audio.currentTime = clamped;
           syncUI();
         }
-      }).catch(() => {});
+      });
     } else if (audio.networkState !== HTMLMediaElement.NETWORK_LOADING) {
       audio.load();
     }
@@ -968,7 +1155,7 @@
       state.pickStartIdx = wordIdx;
       state.pickMode = "end";
       updateLoopVisuals();
-      announce("Start word set. Now tap the end word to loop.");
+      announceStatus("Start word set. Now tap the end word to loop.");
       return;
     }
     if (state.pickMode === "end") {
@@ -1017,7 +1204,11 @@
       if (seekTarget !== null) {
         seekTo(seekTarget, true);
       } else {
-        audio.play().catch(() => {});
+        if (audioLoadFailed || audio.error) {
+          audioLoadFailed = false;
+          audio.load();
+        }
+        safePlay();
       }
     } else {
       audio.pause();
@@ -1058,7 +1249,7 @@
       artist: data.speaker_ar,
       album: "شرح الأربعين النووية",
     });
-    navigator.mediaSession.setActionHandler("play", () => audio.play());
+    navigator.mediaSession.setActionHandler("play", () => safePlay());
     navigator.mediaSession.setActionHandler("pause", () => audio.pause());
     navigator.mediaSession.setActionHandler("seekbackward", () => seekRelative(-5));
     navigator.mediaSession.setActionHandler("seekforward", () => seekRelative(5));
@@ -1074,7 +1265,20 @@
   audio.addEventListener("pause", () => {
     updatePlayButton();
     stopRafLoop();
-    syncUI();
+    if (!audioLoadFailed && !audio.error) {
+      syncUI();
+    }
+  });
+  audio.addEventListener("error", () => {
+    handleAudioError();
+  });
+  audio.addEventListener("playing", () => {
+    audioLoadFailed = false;
+    if (activeAlertSource === "audio") clearAlert();
+  });
+  audio.addEventListener("canplay", () => {
+    audioLoadFailed = false;
+    if (activeAlertSource === "audio") clearAlert();
   });
   audio.addEventListener("ended", () => {
     const loopBounds = getActiveLoopBounds();
@@ -1147,6 +1351,18 @@
   // Loop bar buttons
   btnLoopRepick.addEventListener("click", startWordRangePick);
   btnLoopClear.addEventListener("click", () => clearAllLoops());
+
+  // Alert banner buttons
+  if (btnAlertRetry) {
+    btnAlertRetry.addEventListener("click", () => {
+      const retryCb = activeAlertRetry;
+      clearAlert();
+      if (retryCb) retryCb();
+    });
+  }
+  if (btnAlertDismiss) {
+    btnAlertDismiss.addEventListener("click", () => clearAlert());
+  }
 
   // Display & mode toggles
   toggleMs.addEventListener("click", () => { state.showMs = !state.showMs; applyBodyClasses(); });
@@ -1237,7 +1453,7 @@
     } else if (key === "m") {
       e.preventDefault();
       audio.muted = !audio.muted;
-      announce(audio.muted ? "Muted" : "Unmuted");
+      announceStatus(audio.muted ? "Muted" : "Unmuted");
     } else if (e.key >= "0" && e.key <= "9") {
       const dur = getAudioDuration();
       if (dur > 0) {
@@ -1274,6 +1490,54 @@
     }
   });
 
+  function loadTranscript() {
+    const token = ++transcriptLoadToken;
+    const loadingDiv = document.createElement("div");
+    loadingDiv.className = "loading-state";
+    loadingDiv.textContent = "Loading transcript…";
+    segmentsContainer.replaceChildren(loadingDiv);
+
+    return fetch("data/transcript.json")
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((transcript) => {
+        if (token !== transcriptLoadToken) return;
+        renderTranscript(transcript);
+      })
+      .catch((err) => {
+        if (token !== transcriptLoadToken) return;
+        const detail = err && err.message ? err.message : "Network error";
+        const errorMsg = `Failed to load transcript (${detail}).`;
+
+        const errorBox = document.createElement("div");
+        errorBox.className = "loading-state transcript-error";
+
+        const msgP = document.createElement("p");
+        msgP.className = "transcript-error-text";
+        msgP.textContent = errorMsg;
+
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "chip transcript-retry-btn";
+        retryBtn.textContent = "Retry";
+        retryBtn.addEventListener("click", () => {
+          clearAlert();
+          loadTranscript();
+        });
+
+        errorBox.appendChild(msgP);
+        errorBox.appendChild(retryBtn);
+        segmentsContainer.replaceChildren(errorBox);
+
+        announceAlert(`${errorMsg} Check your connection and retry.`, {
+          source: "transcript",
+          onRetry: () => loadTranscript(),
+        });
+      });
+  }
+
   // Initialize
   applyBodyClasses();
   applyTheme();
@@ -1286,13 +1550,5 @@
   }
   window.addEventListener("resize", syncChromeOffsets, { passive: true });
 
-  fetch("data/transcript.json")
-    .then((res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    })
-    .then(renderTranscript)
-    .catch((err) => {
-      segmentsContainer.innerHTML = `<div class="loading-state">Failed to load transcript (${err.message}).</div>`;
-    });
+  loadTranscript();
 })();
