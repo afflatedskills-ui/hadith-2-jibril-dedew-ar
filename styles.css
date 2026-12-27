@@ -20,17 +20,19 @@
   --accent-soft-light: #e3f4f0;
   --accent-soft-dark: #13352f;
 
-  --highlight-bg-light: #fde68a;
+  --highlight-bg-light: #b45309;
   --highlight-bg-dark: #f59e0b;
-  --highlight-text-light: #1c1917;
+  --highlight-text-light: #ffffff;
   --highlight-text-dark: #111418;
 
-  --loop-bg-light: rgba(15, 107, 94, 0.14);
-  --loop-bg-dark: rgba(52, 211, 153, 0.2);
+  --loop-bg-light: #e3f4f0;
+  --loop-bg-dark: #13352f;
+  --loop-border-light: #0f6b5e;
+  --loop-border-dark: #34d399;
 
   --quote-text-light: #0b5248;
   --quote-text-dark: #a7f3d0;
-  --quote-mark-light: #b45309;
+  --quote-mark-light: #92400e;
   --quote-mark-dark: #fbbf24;
 
   --note-bg-light: #f3efe6;
@@ -51,6 +53,7 @@
   --highlight-bg: var(--highlight-bg-light);
   --highlight-text: var(--highlight-text-light);
   --loop-bg: var(--loop-bg-light);
+  --loop-border: var(--loop-border-light);
   --quote-text: var(--quote-text-light);
   --quote-mark: var(--quote-mark-light);
   --note-bg: var(--note-bg-light);
@@ -81,6 +84,7 @@
     --highlight-bg: var(--highlight-bg-dark);
     --highlight-text: var(--highlight-text-dark);
     --loop-bg: var(--loop-bg-dark);
+    --loop-border: var(--loop-border-dark);
     --quote-text: var(--quote-text-dark);
     --quote-mark: var(--quote-mark-dark);
     --note-bg: var(--note-bg-dark);
@@ -102,6 +106,7 @@
     --highlight-bg: light-dark(var(--highlight-bg-light), var(--highlight-bg-dark));
     --highlight-text: light-dark(var(--highlight-text-light), var(--highlight-text-dark));
     --loop-bg: light-dark(var(--loop-bg-light), var(--loop-bg-dark));
+    --loop-border: light-dark(var(--loop-border-light), var(--loop-border-dark));
     --quote-text: light-dark(var(--quote-text-light), var(--quote-text-dark));
     --quote-mark: light-dark(var(--quote-mark-light), var(--quote-mark-dark));
     --note-bg: light-dark(var(--note-bg-light), var(--note-bg-dark));
@@ -127,6 +132,7 @@
   --highlight-bg: var(--highlight-bg-dark);
   --highlight-text: var(--highlight-text-dark);
   --loop-bg: var(--loop-bg-dark);
+  --loop-border: var(--loop-border-dark);
   --quote-text: var(--quote-text-dark);
   --quote-mark: var(--quote-mark-dark);
   --note-bg: var(--note-bg-dark);
@@ -558,24 +564,46 @@ body.is-picking-loop .word {
 .word.is-loop-range {
   background-color: var(--loop-bg);
   box-shadow: 0 0 0 2px var(--loop-bg);
+  border-bottom: 2px dashed var(--loop-border);
 }
 
 .word.is-loop-start,
 .word.is-loop-end {
-  text-decoration: underline;
-  text-decoration-color: var(--accent);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 4px;
+  border-bottom: 3px solid var(--loop-border);
 }
 
 .word.is-active {
   background-color: var(--highlight-bg);
   color: var(--highlight-text);
   box-shadow: 0 0 0 3px var(--highlight-bg);
+  border-bottom: 3px solid var(--highlight-text);
 }
 
 .word.is-active .quote-mark {
   color: var(--highlight-text);
+}
+
+@media (forced-colors: active) {
+  .word.is-loop-range {
+    border-bottom: 2px dashed CanvasText;
+  }
+
+  .word.is-loop-start,
+  .word.is-loop-end {
+    border-bottom: 3px solid CanvasText;
+  }
+
+  .word.is-active {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+    border-bottom: 3px solid HighlightText;
+  }
+
+  .word.is-active .quote-mark {
+    color: HighlightText;
+  }
 }
 
 .sep-punct {
