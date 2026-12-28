@@ -931,28 +931,32 @@
   }
 
   function updateSpokenStyling(wordIdx, segIdx) {
-    if (activeWordIdx !== -1 && words[activeWordIdx]) {
-      words[activeWordIdx].el.classList.remove("is-active");
+    const prevWord = activeWordIdx !== -1 ? words[activeWordIdx] : null;
+    const nextWord = wordIdx !== -1 ? words[wordIdx] : null;
+    let shouldScrollWord = false;
+
+    if (nextWord && state.autoScroll && !audio.paused) {
+      const rect = nextWord.el.getBoundingClientRect();
+      const vh = window.innerHeight;
+      const stickyPinned = isPinnedElement(stickyControls);
+      const dockPinned = isPinnedElement(playerDock);
+      const topClear = stickyPinned
+        ? Math.max(14, stickyControls.getBoundingClientRect().bottom + 14)
+        : 14;
+      const dockTop = dockPinned ? playerDock.getBoundingClientRect().top : vh;
+      const bottomClear = dockPinned && dockTop > 0 ? dockTop - 14 : vh - 14;
+      shouldScrollWord = rect.top < topClear || rect.bottom > bottomClear;
+    }
+
+    if (prevWord) {
+      prevWord.el.classList.remove("is-active");
     }
     activeWordIdx = wordIdx;
-    if (wordIdx !== -1 && words[wordIdx]) {
-      const w = words[wordIdx];
-      w.el.classList.add("is-active");
-      activeWordPreview.textContent = getWordText(w);
-
-      if (state.autoScroll && !audio.paused) {
-        const rect = w.el.getBoundingClientRect();
-        const vh = window.innerHeight;
-        const stickyPinned = isPinnedElement(stickyControls);
-        const dockPinned = isPinnedElement(playerDock);
-        const topClear = stickyPinned
-          ? Math.max(14, stickyControls.getBoundingClientRect().bottom + 14)
-          : 14;
-        const dockTop = dockPinned ? playerDock.getBoundingClientRect().top : vh;
-        const bottomClear = dockPinned && dockTop > 0 ? dockTop - 14 : vh - 14;
-        if (rect.top < topClear || rect.bottom > bottomClear) {
-          w.el.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
+    if (nextWord) {
+      nextWord.el.classList.add("is-active");
+      activeWordPreview.textContent = getWordText(nextWord);
+      if (shouldScrollWord) {
+        nextWord.el.scrollIntoView({ behavior: "smooth", block: "center" });
       }
     }
   }

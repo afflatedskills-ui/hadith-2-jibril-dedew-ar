@@ -615,6 +615,7 @@ main {
 .word {
   cursor: pointer;
   border-radius: 0.3rem;
+  border-bottom: 3px solid transparent;
   transition: background-color 80ms ease, color 80ms ease;
   -webkit-tap-highlight-color: transparent;
 }
@@ -660,6 +661,10 @@ body.is-picking-loop .word {
 }
 
 @media (forced-colors: active) {
+  .word {
+    border-bottom: none;
+  }
+
   .word.is-loop-range {
     border-bottom: 2px dashed CanvasText;
   }
