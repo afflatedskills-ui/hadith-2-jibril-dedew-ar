@@ -723,6 +723,7 @@
 
       const header = document.createElement("div");
       header.className = "segment-header";
+      header.lang = "en";
 
       const meta = document.createElement("div");
       meta.className = "segment-meta";
@@ -1530,6 +1531,7 @@
     const token = ++transcriptLoadToken;
     const loadingDiv = document.createElement("div");
     loadingDiv.className = "loading-state";
+    loadingDiv.lang = "en";
     loadingDiv.textContent = "Loading transcript…";
     segmentsContainer.replaceChildren(loadingDiv);
 
@@ -1549,6 +1551,7 @@
 
         const errorBox = document.createElement("div");
         errorBox.className = "loading-state transcript-error";
+        errorBox.lang = "en";
 
         const msgP = document.createElement("p");
         msgP.className = "transcript-error-text";
