@@ -345,6 +345,7 @@ def check_forced_colors(page, screenshots_dir: Path | None) -> tuple[dict, list[
           return {
             matchesMedia: window.matchMedia('(forced-colors: active)').matches,
             expected,
+            normalWord: styleOf(words1[7]),
             loopStart: styleOf(words1[0]),
             loopInterior: styleOf(words1[1]),
             activeInLoop: styleOf(words1[2]),
@@ -357,6 +358,12 @@ def check_forced_colors(page, screenshots_dir: Path | None) -> tuple[dict, list[
         failures.append("[forced-colors] (forced-colors: active) media query did not match")
 
     exp = fc["expected"]
+    normal = fc["normalWord"]
+    if normal["borderBottomStyle"] != "none":
+        failures.append(
+            f"[forced-colors] resting .word should have no visible bottom border, got {normal}"
+        )
+
     if fc["loopInterior"]["borderBottomStyle"] != "dashed" or fc["loopInterior"]["borderBottomWidth"] != "2px":
         failures.append(f"[forced-colors] .word.is-loop-range border-bottom mismatch: {fc['loopInterior']}")
     if fc["loopInterior"]["borderBottomColor"] != exp["canvasText"]:
