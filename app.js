@@ -10,6 +10,7 @@
   const activeChunkBadge = document.getElementById("active-chunk-badge");
   const activeWordPreview = document.getElementById("active-word-preview");
   const liveStatus = document.getElementById("live-status");
+  const liveAlert = document.getElementById("live-alert");
 
   const btnPlayPause = document.getElementById("btn-play-pause");
   const iconPlay = document.getElementById("icon-play");
@@ -148,6 +149,37 @@
     }, 50);
   }
 
+  function isVisibleFocusable(el) {
+    if (!el || !el.isConnected || el.hidden || el.disabled) return false;
+    if (el.closest("[hidden]")) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    return true;
+  }
+
+  function restoreFocusFromAlert() {
+    if (isVisibleFocusable(btnPlayPause)) {
+      btnPlayPause.focus();
+      return;
+    }
+    if (playerDock) {
+      const candidates = playerDock.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      for (const candidate of candidates) {
+        if (playerAlert && playerAlert.contains(candidate)) continue;
+        if (isVisibleFocusable(candidate)) {
+          candidate.focus();
+          return;
+        }
+      }
+    }
+    const transcriptRoot = document.getElementById("transcript-root");
+    if (transcriptRoot && transcriptRoot.isConnected) {
+      transcriptRoot.focus();
+    }
+  }
+
   function announceAlert(msg, options = {}) {
     if (!playerAlert || !playerAlertText) return;
     const {
@@ -174,27 +206,30 @@
       btnAlertDismiss.hidden = !dismissible;
     }
 
-    const wasVisibleWithSameText = !playerAlert.hidden && playerAlertText.textContent === msg;
     playerAlert.hidden = false;
+    playerAlertText.textContent = msg || "";
     document.body.classList.add("has-player-alert");
     document.documentElement.classList.add("has-player-alert");
 
-    if (wasVisibleWithSameText) {
-      playerAlertText.textContent = "";
-      alertTimerId = setTimeout(() => {
-        if (token !== alertToken) return;
-        alertTimerId = null;
-        playerAlertText.textContent = msg;
-        syncChromeOffsets();
-      }, 50);
-    } else {
-      playerAlertText.textContent = msg;
+    if (liveAlert) {
+      liveAlert.textContent = "";
+      if (msg) {
+        alertTimerId = setTimeout(() => {
+          if (token !== alertToken) return;
+          alertTimerId = null;
+          liveAlert.textContent = msg;
+        }, 50);
+      }
     }
 
     syncChromeOffsets();
   }
 
   function clearAlert() {
+    const focusWasInAlert = Boolean(
+      playerAlert && document.activeElement && playerAlert.contains(document.activeElement)
+    );
+
     if (alertTimerId !== null) {
       clearTimeout(alertTimerId);
       alertTimerId = null;
@@ -203,6 +238,7 @@
     activeAlertRetry = null;
     activeAlertSource = null;
 
+    if (liveAlert) liveAlert.textContent = "";
     if (playerAlertText) playerAlertText.textContent = "";
     if (btnAlertRetry) btnAlertRetry.hidden = true;
     if (playerAlert) playerAlert.hidden = true;
@@ -210,6 +246,10 @@
     document.body.classList.remove("has-player-alert");
     document.documentElement.classList.remove("has-player-alert");
     syncChromeOffsets();
+
+    if (focusWasInAlert) {
+      restoreFocusFromAlert();
+    }
   }
 
   function getAudioDuration() {

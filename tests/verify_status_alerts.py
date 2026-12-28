@@ -135,6 +135,7 @@ def contrast_ratio(c1: str, c2: str) -> float:
 LIVE_REGION_OBSERVER_SCRIPT = """
 (() => {
   window.__liveStatusHistory = [];
+  window.__liveAlertHistory = [];
   window.__playerAlertHistory = [];
   window.__loadedMetadataListenerCount = 0;
 
@@ -166,6 +167,16 @@ LIVE_REGION_OBSERVER_SCRIPT = """
           t: performance.now(),
         });
       }).observe(ls, { childList: true, characterData: true, subtree: true });
+    }
+    const la = document.getElementById('live-alert');
+    if (la) {
+      new MutationObserver(() => {
+        window.__liveAlertHistory.push({
+          text: la.textContent,
+          display: getComputedStyle(la).display,
+          t: performance.now(),
+        });
+      }).observe(la, { childList: true, characterData: true, subtree: true });
     }
     const pa = document.getElementById('player-alert-text');
     if (pa) {
@@ -220,11 +231,15 @@ def run_suite(screenshot_dir: Path | None = None) -> int:
                 page.route("**/data/transcript.json", handle_transcript)
                 page.goto(url, wait_until="domcontentloaded")
                 page.wait_for_selector(".transcript-retry-btn", timeout=5000)
-                page.wait_for_timeout(100)
+                page.wait_for_function(
+                    "() => { const la = document.getElementById('live-alert'); return Boolean(la && la.textContent.trim()); }",
+                    timeout=3000,
+                )
 
                 s1 = page.evaluate(
                     """() => {
                       const ls = document.getElementById('live-status');
+                      const la = document.getElementById('live-alert');
                       const alertEl = document.getElementById('player-alert');
                       const alertText = document.getElementById('player-alert-text');
                       const alertRetry = document.getElementById('btn-alert-retry');
@@ -235,6 +250,11 @@ def run_suite(screenshot_dir: Path | None = None) -> int:
                       return {
                         liveStatusRole: ls ? ls.getAttribute('role') : null,
                         liveStatusPolite: ls ? ls.getAttribute('aria-live') : null,
+                        liveAlertRole: la ? la.getAttribute('role') : null,
+                        liveAlertLive: la ? la.getAttribute('aria-live') : null,
+                        liveAlertAtomic: la ? la.getAttribute('aria-atomic') : null,
+                        liveAlertDisplay: la ? getComputedStyle(la).display : null,
+                        liveAlertText: la ? la.textContent : '',
                         alertRole: alertEl ? alertEl.getAttribute('role') : null,
                         alertAtomic: alertEl ? alertEl.getAttribute('aria-atomic') : null,
                         alertHidden: alertEl ? alertEl.hidden : null,
@@ -245,21 +265,34 @@ def run_suite(screenshot_dir: Path | None = None) -> int:
                         hasInlineRetry: Boolean(inlineRetry),
                         focusInAlert: Boolean(active && alertEl && alertEl.contains(active)),
                         focusInLiveStatus: Boolean(active && ls && ls.contains(active)),
+                        focusInLiveAlert: Boolean(active && la && la.contains(active)),
                       };
                     }"""
                 )
 
                 if s1["liveStatusRole"] != "status" or s1["liveStatusPolite"] != "polite":
                     failures.append(f"[S1] #live-status ARIA attributes invalid: {s1}")
-                if s1["alertRole"] != "alert" or s1["alertAtomic"] != "true":
-                    failures.append(f"[S1] #player-alert ARIA attributes invalid: {s1}")
+                if (
+                    s1["liveAlertRole"] != "alert"
+                    or s1["liveAlertLive"] != "assertive"
+                    or s1["liveAlertAtomic"] != "true"
+                ):
+                    failures.append(f"[S1] #live-alert ARIA attributes invalid: {s1}")
+                if s1["liveAlertDisplay"] == "none":
+                    failures.append(f"[S1] #live-alert must never use display: none: {s1}")
+                if s1["alertRole"] is not None or s1["alertAtomic"] is not None:
+                    failures.append(f"[S1] #player-alert should not carry role='alert' or aria-atomic: {s1}")
                 if s1["alertHidden"] or "500" not in s1["alertText"]:
                     failures.append(f"[S1] #player-alert should be visible with 500 error: {s1}")
+                if s1["liveAlertText"] != s1["alertText"] or "Dismiss" in s1["liveAlertText"] or "Retry" in s1["liveAlertText"]:
+                    failures.append(
+                        f"[S1] #live-alert text must match error message and exclude button labels: {s1}"
+                    )
                 if s1["alertRetryHidden"] or s1["alertDismissHidden"]:
                     failures.append(f"[S1] #player-alert Retry/Dismiss buttons should be visible: {s1}")
                 if not s1["hasInlineErr"] or not s1["hasInlineRetry"]:
                     failures.append(f"[S1] Inline transcript error with Retry button missing: {s1}")
-                if s1["focusInAlert"] or s1["focusInLiveStatus"]:
+                if s1["focusInAlert"] or s1["focusInLiveStatus"] or s1["focusInLiveAlert"]:
                     failures.append(f"[S1] Focus must NOT move to live regions: {s1}")
 
                 if screenshot_dir:
@@ -272,16 +305,23 @@ def run_suite(screenshot_dir: Path | None = None) -> int:
                 page.wait_for_timeout(120)
 
                 s2 = page.evaluate(
-                    """() => ({
-                      chunkCount: document.querySelectorAll('.segment-card').length,
-                      alertHidden: document.getElementById('player-alert').hidden,
-                      liveStatusText: document.getElementById('live-status').textContent,
-                    })"""
+                    """() => {
+                      const la = document.getElementById('live-alert');
+                      return {
+                        chunkCount: document.querySelectorAll('.segment-card').length,
+                        alertHidden: document.getElementById('player-alert').hidden,
+                        liveStatusText: document.getElementById('live-status').textContent,
+                        liveAlertText: la ? la.textContent : null,
+                        liveAlertDisplay: la ? getComputedStyle(la).display : null,
+                      };
+                    }"""
                 )
                 if s2["chunkCount"] != 16:
                     failures.append(f"[S2] Expected 16 chunks after Retry, got {s2['chunkCount']}")
                 if not s2["alertHidden"]:
                     failures.append(f"[S2] #player-alert should be hidden after transcript Retry: {s2}")
+                if s2["liveAlertText"] != "" or s2["liveAlertDisplay"] == "none":
+                    failures.append(f"[S2] #live-alert should be cleared and remain mounted after Retry: {s2}")
                 if s2["liveStatusText"] != "Transcript loaded, 16 chunks ready":
                     failures.append(f"[S2] Unexpected #live-status after load: {s2['liveStatusText']!r}")
 
@@ -478,10 +518,159 @@ def run_suite(screenshot_dir: Path | None = None) -> int:
                     """() => ({
                       alertHidden: document.getElementById('player-alert').hidden,
                       alertHistory: window.__playerAlertHistory,
+                      liveAlertHistory: window.__liveAlertHistory,
                     })"""
                 )
-                if not s6["alertHidden"] or any(h["text"] for h in s6["alertHistory"]):
+                if (
+                    not s6["alertHidden"]
+                    or any(h["text"] for h in s6["alertHistory"])
+                    or any(h["text"] for h in s6["liveAlertHistory"])
+                ):
                     failures.append(f"[S6] Rapid chunk switching triggered false alert: {s6}")
+
+                context.close()
+
+                # --------------------------------------------------------------
+                # Scenario 8: Keyboard focus restoration on Dismiss, Retry, canplay,
+                # outside-focus preservation, and fallback focus
+                # --------------------------------------------------------------
+                context = browser.new_context(viewport={"width": 1280, "height": 800})
+                page = context.new_page()
+                page.add_init_script(LIVE_REGION_OBSERVER_SCRIPT)
+                page.route("**://fonts.googleapis.com/**", lambda r: r.abort())
+                page.route("**://fonts.gstatic.com/**", lambda r: r.abort())
+
+                fail_audio_focus = {"active": True}
+
+                def handle_audio_focus(route):
+                    if fail_audio_focus["active"]:
+                        route.fulfill(status=404, content_type="text/plain", body="Not Found")
+                    else:
+                        route.continue_()
+
+                page.route("**/audio/part1.mp3", handle_audio_focus)
+                page.goto(url, wait_until="domcontentloaded")
+                page.wait_for_selector(".chunk-pill", timeout=5000)
+                page.evaluate("() => { document.getElementById('audio-el').muted = true; }")
+
+                # Verify #live-alert is persistently mounted (display !== 'none') while idle
+                idle_live_alert = page.evaluate(
+                    """() => {
+                      const la = document.getElementById('live-alert');
+                      return {
+                        exists: Boolean(la),
+                        display: la ? getComputedStyle(la).display : null,
+                        text: la ? la.textContent : null,
+                      };
+                    }"""
+                )
+                if not idle_live_alert["exists"] or idle_live_alert["display"] == "none" or idle_live_alert["text"] != "":
+                    failures.append(f"[S8] #live-alert must be persistently mounted and empty while idle: {idle_live_alert}")
+
+                def trigger_audio_404_alert():
+                    fail_audio_focus["active"] = True
+                    page.locator(".chunk-pill").nth(1).click()
+                    page.wait_for_function(
+                        "() => !document.getElementById('player-alert').hidden && document.getElementById('live-alert').textContent.trim().length > 0",
+                        timeout=5000,
+                    )
+
+                # 8a: Dismiss via keyboard moves focus to #btn-play-pause
+                trigger_audio_404_alert()
+                page.locator("#btn-alert-dismiss").focus()
+                page.keyboard.press("Enter")
+                s8_dismiss = page.evaluate(
+                    """() => ({
+                      alertHidden: document.getElementById('player-alert').hidden,
+                      liveAlertText: document.getElementById('live-alert').textContent,
+                      activeId: document.activeElement ? document.activeElement.id : null,
+                      activeTag: document.activeElement ? document.activeElement.tagName : null,
+                    })"""
+                )
+                if not s8_dismiss["alertHidden"] or s8_dismiss["liveAlertText"] != "":
+                    failures.append(f"[S8a] Dismiss did not hide alert and clear #live-alert: {s8_dismiss}")
+                if s8_dismiss["activeId"] != "btn-play-pause" or s8_dismiss["activeTag"] == "BODY":
+                    failures.append(f"[S8a] Dismiss dropped focus instead of moving to #btn-play-pause: {s8_dismiss}")
+
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "focus-restored-after-dismiss.png"))
+
+                # 8b: Retry via keyboard moves focus to #btn-play-pause
+                trigger_audio_404_alert()
+                fail_audio_focus["active"] = False
+                page.locator("#btn-alert-retry").focus()
+                page.keyboard.press("Enter")
+                page.wait_for_function(
+                    "() => document.getElementById('player-alert').hidden",
+                    timeout=5000,
+                )
+                s8_retry = page.evaluate(
+                    """() => ({
+                      alertHidden: document.getElementById('player-alert').hidden,
+                      liveAlertText: document.getElementById('live-alert').textContent,
+                      activeId: document.activeElement ? document.activeElement.id : null,
+                      activeTag: document.activeElement ? document.activeElement.tagName : null,
+                    })"""
+                )
+                if not s8_retry["alertHidden"] or s8_retry["liveAlertText"] != "":
+                    failures.append(f"[S8b] Retry did not hide alert and clear #live-alert: {s8_retry}")
+                if s8_retry["activeId"] != "btn-play-pause" or s8_retry["activeTag"] == "BODY":
+                    failures.append(f"[S8b] Retry dropped focus instead of moving to #btn-play-pause: {s8_retry}")
+                page.evaluate("() => document.getElementById('audio-el').pause()")
+
+                # 8c: Audio canplay auto-clear while focused inside #player-alert moves focus to #btn-play-pause
+                trigger_audio_404_alert()
+                page.locator("#btn-alert-dismiss").focus()
+                page.evaluate("() => document.getElementById('audio-el').dispatchEvent(new Event('canplay'))")
+                s8_canplay_in = page.evaluate(
+                    """() => ({
+                      alertHidden: document.getElementById('player-alert').hidden,
+                      activeId: document.activeElement ? document.activeElement.id : null,
+                      activeTag: document.activeElement ? document.activeElement.tagName : null,
+                    })"""
+                )
+                if not s8_canplay_in["alertHidden"]:
+                    failures.append(f"[S8c] canplay did not hide audio alert: {s8_canplay_in}")
+                if s8_canplay_in["activeId"] != "btn-play-pause" or s8_canplay_in["activeTag"] == "BODY":
+                    failures.append(f"[S8c] canplay dropped focus instead of moving to #btn-play-pause: {s8_canplay_in}")
+
+                # 8d: Audio canplay auto-clear while focused OUTSIDE #player-alert preserves focus
+                trigger_audio_404_alert()
+                page.locator("#toggle-notes").focus()
+                page.evaluate("() => document.getElementById('audio-el').dispatchEvent(new Event('canplay'))")
+                s8_canplay_out = page.evaluate(
+                    """() => ({
+                      alertHidden: document.getElementById('player-alert').hidden,
+                      activeId: document.activeElement ? document.activeElement.id : null,
+                    })"""
+                )
+                if not s8_canplay_out["alertHidden"] or s8_canplay_out["activeId"] != "toggle-notes":
+                    failures.append(
+                        f"[S8d] canplay should preserve focus when outside #player-alert: {s8_canplay_out}"
+                    )
+
+                # 8e: Fallback focus when #btn-play-pause is unavailable
+                trigger_audio_404_alert()
+                page.evaluate("() => { document.getElementById('btn-play-pause').disabled = true; }")
+                page.locator("#btn-alert-dismiss").focus()
+                page.keyboard.press("Enter")
+                s8_fallback = page.evaluate(
+                    """() => {
+                      const active = document.activeElement;
+                      const dock = document.querySelector('.player-dock');
+                      return {
+                        alertHidden: document.getElementById('player-alert').hidden,
+                        activeId: active ? active.id : null,
+                        activeTag: active ? active.tagName : null,
+                        inDock: Boolean(active && dock && dock.contains(active)),
+                      };
+                    }"""
+                )
+                page.evaluate("() => { document.getElementById('btn-play-pause').disabled = false; }")
+                if not s8_fallback["alertHidden"] or s8_fallback["activeTag"] == "BODY" or not s8_fallback["inDock"]:
+                    failures.append(
+                        f"[S8e] Fallback focus should land on a visible focusable control in .player-dock: {s8_fallback}"
+                    )
 
                 context.close()
 
