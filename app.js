@@ -476,13 +476,14 @@
 
     if (!next) {
       applyVowelMode();
-      announce("Standard Arabic reader enabled");
+      announceStatus("Standard Arabic reader enabled");
       return;
     }
 
     if (vowelsLoaded) {
+      if (activeAlertSource === "vowels") clearAlert();
       applyVowelMode();
-      announce("Full Arabic vowels enabled");
+      announceStatus("Full Arabic vowels enabled");
       return;
     }
 
@@ -493,14 +494,20 @@
     ensureFullVowels()
       .then(() => {
         if (token !== vowelsToggleToken || !state.fullVowels) return;
+        if (activeAlertSource === "vowels") clearAlert();
         applyVowelMode();
-        announce("Full Arabic vowels enabled");
+        announceStatus("Full Arabic vowels enabled");
       })
       .catch(() => {
         if (token !== vowelsToggleToken) return;
         state.fullVowels = false;
         applyVowelMode();
-        announce("Failed to load full Arabic vowels.");
+        announceAlert("Failed to load full Arabic vowels.", {
+          source: "vowels",
+          onRetry: () => {
+            if (!state.fullVowels) toggleVowelsMode();
+          },
+        });
       });
   }
 
@@ -557,6 +564,7 @@
     state.showNotes = next;
 
     if (!next || notesHydrated) {
+      if (next && notesHydrated && activeAlertSource === "notes") clearAlert();
       applyBodyClasses();
       return;
     }
@@ -566,13 +574,19 @@
     ensureVisualNotes()
       .then(() => {
         if (token !== notesToggleToken || !state.showNotes) return;
+        if (activeAlertSource === "notes") clearAlert();
         applyBodyClasses();
       })
       .catch(() => {
         if (token !== notesToggleToken) return;
         state.showNotes = false;
         applyBodyClasses();
-        announce("Failed to load visual notes.");
+        announceAlert("Failed to load visual notes.", {
+          source: "notes",
+          onRetry: () => {
+            if (!state.showNotes) toggleNotesMode();
+          },
+        });
       });
   }
 
