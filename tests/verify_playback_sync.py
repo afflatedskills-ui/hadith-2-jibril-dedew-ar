@@ -174,6 +174,32 @@ def reset_dom_stats(page):
     )
 
 
+def check_play_button_a11y(page, expected_label: str, state_desc: str, failures: list[str]):
+    btn_state = page.evaluate(
+        """() => {
+          const btn = document.getElementById('btn-play-pause');
+          return {
+            hasAriaPressed: btn ? btn.hasAttribute('aria-pressed') : null,
+            ariaPressed: btn ? btn.getAttribute('aria-pressed') : null,
+            ariaLabel: btn ? btn.getAttribute('aria-label') : null,
+          };
+        }"""
+    )
+    if btn_state["hasAriaPressed"]:
+        failures.append(
+            f"#btn-play-pause should omit aria-pressed ({state_desc}), got aria-pressed={btn_state['ariaPressed']!r}"
+        )
+    if btn_state["ariaLabel"] != expected_label:
+        failures.append(
+            f"#btn-play-pause aria-label mismatch ({state_desc}): got {btn_state['ariaLabel']!r}, expected {expected_label!r}"
+        )
+    aria_snapshot = page.locator("#btn-play-pause").aria_snapshot()
+    if f'button "{expected_label}"' not in aria_snapshot or "pressed" in aria_snapshot:
+        failures.append(
+            f"#btn-play-pause ARIA snapshot mismatch ({state_desc}): got {aria_snapshot!r}, expected button \"{expected_label}\" without pressed"
+        )
+
+
 def run_suite(benchmark_only: bool = False, screenshot_path: str | None = None):
     httpd, port = start_static_server(REPO_ROOT)
     url = f"http://127.0.0.1:{port}/index.html"
@@ -198,6 +224,17 @@ def run_suite(benchmark_only: bool = False, screenshot_path: str | None = None):
             page.goto(url, wait_until="networkidle")
             # Wait for transcript & audio metadata to load
             page.wait_for_selector(".word")
+            if not benchmark_only:
+                check_play_button_a11y(page, "Play audio", "initial paused", failures)
+            page.evaluate(
+                """() => {
+                  const a = document.getElementById('audio-el');
+                  if (a && a.readyState < 1) {
+                    a.preload = 'metadata';
+                    a.load();
+                  }
+                }"""
+            )
             page.wait_for_function(
                 "() => { const a = document.getElementById('audio-el'); return a && a.readyState >= 1 && Number.isFinite(a.duration) && a.duration > 0; }",
                 timeout=15000,
@@ -437,6 +474,7 @@ def run_suite(benchmark_only: bool = False, screenshot_path: str | None = None):
                 failures.append(
                     f"#time-current at track end ({end_res['timeCurrent']}) != #time-total ({end_res['timeTotal']})"
                 )
+            check_play_button_a11y(page, "Play audio", "after track end", failures)
 
             # --- 6. Keyboard seek (+5s / -5s) and word highlighting still work ---
             page.evaluate("() => { const a = document.getElementById('audio-el'); a.currentTime = 10.0; }")
@@ -462,6 +500,45 @@ def run_suite(benchmark_only: bool = False, screenshot_path: str | None = None):
                 failures.append(f"Keyboard seek timeCurrent mismatch: {kb_res}")
             if not kb_res["hasActiveWord"]:
                 failures.append("Word highlighting missing active word after keyboard seek")
+
+            # --- 7. Main play/pause button accessibility (no aria-pressed, dynamic aria-label) ---
+            page.click("#btn-play-pause")
+            page.wait_for_function(
+                "() => !document.getElementById('audio-el').paused && document.getElementById('icon-play').hidden === true",
+                timeout=5000,
+            )
+            check_play_button_a11y(page, "Pause audio", "while playing via click", failures)
+
+            page.click("#btn-play-pause")
+            page.wait_for_function(
+                "() => document.getElementById('audio-el').paused && document.getElementById('icon-play').hidden === false",
+                timeout=5000,
+            )
+            check_play_button_a11y(page, "Play audio", "after pause via click", failures)
+
+            # Blur button so Spacebar exercises the document-level keyboard shortcut
+            page.evaluate("() => document.activeElement && document.activeElement.blur()")
+            page.keyboard.press("Space")
+            page.wait_for_function(
+                "() => !document.getElementById('audio-el').paused && document.getElementById('icon-play').hidden === true",
+                timeout=5000,
+            )
+            check_play_button_a11y(page, "Pause audio", "while playing via Spacebar", failures)
+
+            page.keyboard.press("Space")
+            page.wait_for_function(
+                "() => document.getElementById('audio-el').paused && document.getElementById('icon-play').hidden === false",
+                timeout=5000,
+            )
+            check_play_button_a11y(page, "Play audio", "after pause via Spacebar", failures)
+
+            # Audio error reverts aria-label to "Play audio" without adding aria-pressed
+            page.evaluate("() => document.getElementById('audio-el').dispatchEvent(new Event('error'))")
+            page.wait_for_function(
+                "() => !document.getElementById('player-alert').hidden",
+                timeout=5000,
+            )
+            check_play_button_a11y(page, "Play audio", "after audio error", failures)
 
             browser.close()
     finally:
