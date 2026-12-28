@@ -65,6 +65,7 @@ def measure_viewport(page, width: int, height: int, coarse: bool, loop_bar_visib
                 if (count) count.hidden = false;
                 if (text) text.textContent = 'Looping phrase (Chunk 1)';
                 document.body.classList.add('has-loop-bar');
+                document.documentElement.classList.add('has-loop-bar');
             }"""
         )
     else:
@@ -73,8 +74,14 @@ def measure_viewport(page, width: int, height: int, coarse: bool, loop_bar_visib
                 const bar = document.getElementById('loop-bar');
                 if (bar) bar.hidden = true;
                 document.body.classList.remove('has-loop-bar');
+                document.documentElement.classList.remove('has-loop-bar');
             }"""
         )
+
+    # Allow ResizeObserver on .player-dock to update --dock-height
+    page.evaluate(
+        "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+    )
 
     return page.evaluate(
         """(buttonIds) => {
@@ -131,10 +138,309 @@ def measure_viewport(page, width: int, height: int, coarse: bool, loop_bar_visib
     )
 
 
+WCAG_TEXT_SPACING_CSS = """
+* {
+  line-height: 1.5 !important;
+  letter-spacing: 0.12em !important;
+  word-spacing: 0.16em !important;
+}
+p {
+  margin-bottom: 2em !important;
+}
+"""
+
+LOOP_STATES = ["pick-start", "pick-end", "quote-loop", "chunk-loop"]
+
+
+def enter_loop_state(page, state_name: str):
+    """Drive the real UI into one of the four loop bar states."""
+    page.evaluate(
+        """() => {
+            const audio = document.getElementById('audio-el');
+            if (audio) {
+                audio.muted = true;
+                audio.pause();
+            }
+            const bar = document.getElementById('loop-bar');
+            const clearBtn = document.getElementById('btn-loop-clear');
+            if (bar && !bar.hidden && clearBtn) {
+                clearBtn.click();
+            }
+        }"""
+    )
+
+    if state_name == "pick-start":
+        page.evaluate("() => document.getElementById('toggle-loop-range').click()")
+    elif state_name == "pick-end":
+        page.evaluate(
+            """() => {
+                document.getElementById('toggle-loop-range').click();
+                const firstWord = document.querySelector('.word[data-widx="0"]');
+                if (!firstWord) throw new Error('Missing first transcript word');
+                firstWord.click();
+            }"""
+        )
+    elif state_name == "quote-loop":
+        page.evaluate(
+            """() => {
+                const quoteBtn = document.querySelector('button[aria-label^="Loop Quran or Hadith quote in chunk"]');
+                if (!quoteBtn) throw new Error('Missing quote loop button');
+                quoteBtn.click();
+                const audio = document.getElementById('audio-el');
+                if (audio) audio.pause();
+            }"""
+        )
+    elif state_name == "chunk-loop":
+        page.evaluate(
+            """() => {
+                document.getElementById('toggle-loop').click();
+                const audio = document.getElementById('audio-el');
+                if (audio) audio.pause();
+            }"""
+        )
+    else:
+        raise ValueError(f"Unknown loop state: {state_name}")
+
+    # Wait one animation frame for layout/ResizeObserver settling
+    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+
+def measure_loop_bar(page):
+    return page.evaluate(
+        """() => {
+            const doc = document.documentElement;
+            const bar = document.getElementById('loop-bar');
+            const info = bar.querySelector('.loop-bar-info');
+            const text = document.getElementById('loop-bar-text');
+            const actions = bar.querySelector('.loop-bar-actions');
+            const dock = document.querySelector('.player-dock');
+
+            const barRect = bar.getBoundingClientRect();
+            const textRect = text.getBoundingClientRect();
+            const actionsRect = actions.getBoundingClientRect();
+            const dockRect = dock.getBoundingClientRect();
+
+            const textStyle = getComputedStyle(text);
+            const dockStyle = getComputedStyle(dock);
+            const bodyStyle = getComputedStyle(document.body);
+            const htmlStyle = getComputedStyle(doc);
+
+            const dockHeightVar = parseFloat(doc.style.getPropertyValue('--dock-height')) || 0;
+            const visibleBtns = Array.from(actions.querySelectorAll('.loop-bar-btn'))
+                .filter((b) => !b.hidden)
+                .map((b) => {
+                    const r = b.getBoundingClientRect();
+                    return {
+                        id: b.id,
+                        left: r.left,
+                        right: r.right,
+                        width: r.width,
+                        height: r.height,
+                    };
+                });
+
+            return {
+                innerWidth: window.innerWidth,
+                docScrollWidth: doc.scrollWidth,
+                barHidden: bar.hidden,
+                barScrollWidth: bar.scrollWidth,
+                barClientWidth: bar.clientWidth,
+                barLeft: barRect.left,
+                barRight: barRect.right,
+                barHeight: barRect.height,
+                infoWidth: info.getBoundingClientRect().width,
+                textContent: (text.textContent || '').trim(),
+                textWidth: textRect.width,
+                textHeight: textRect.height,
+                textScrollWidth: text.scrollWidth,
+                textClientWidth: text.clientWidth,
+                textWhiteSpace: textStyle.whiteSpace,
+                textOverflow: textStyle.overflow,
+                actionsLeft: actionsRect.left,
+                actionsRight: actionsRect.right,
+                visibleBtns,
+                dockPosition: dockStyle.position,
+                dockHeight: dockRect.height,
+                dockHeightVar,
+                bodyPaddingBottom: parseFloat(bodyStyle.paddingBottom) || 0,
+                scrollPaddingBottom: parseFloat(htmlStyle.scrollPaddingBottom) || 0,
+            };
+        }"""
+    )
+
+
+def run_loop_bar_checks(browser, url: str, screenshot_dir: Path | None, prefix: str, failures: list[str]):
+    scenarios = [
+        {"name": "390x844-default", "width": 390, "height": 844, "coarse": True, "font_size": None, "text_spacing": False},
+        {"name": "390x844-text-spacing", "width": 390, "height": 844, "coarse": True, "font_size": None, "text_spacing": True},
+        {"name": "390x844-200pct-text", "width": 390, "height": 844, "coarse": False, "font_size": 32, "text_spacing": False},
+        {"name": "320x256-reflow", "width": 320, "height": 256, "coarse": False, "font_size": None, "text_spacing": False},
+        {"name": "1280x800-desktop", "width": 1280, "height": 800, "coarse": False, "font_size": None, "text_spacing": False},
+    ]
+
+    checked = 0
+    for sc in scenarios:
+        context = browser.new_context(
+            viewport={"width": sc["width"], "height": sc["height"]},
+            has_touch=sc["coarse"],
+            is_mobile=sc["coarse"],
+            reduced_motion="reduce",
+        )
+        page = context.new_page()
+        page.route("**://fonts.googleapis.com/**", lambda route: route.abort())
+        page.route("**://fonts.gstatic.com/**", lambda route: route.abort())
+        if sc["font_size"] is not None:
+            cdp = context.new_cdp_session(page)
+            cdp.send("Page.setFontSizes", {"fontSizes": {"standard": sc["font_size"]}})
+
+        page.goto(url, wait_until="domcontentloaded")
+        page.wait_for_selector(".segment-card")
+        page.wait_for_selector(".word[data-widx='0']")
+        if sc["text_spacing"]:
+            page.add_style_tag(content=WCAG_TEXT_SPACING_CSS)
+            page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+        min_btn_height = 38.0 if sc["coarse"] else 28.0
+
+        for state_name in LOOP_STATES:
+            checked += 1
+            case_name = f"loop-bar/{sc['name']}/{state_name}"
+            enter_loop_state(page, state_name)
+            m = measure_loop_bar(page)
+
+            if m["barHidden"]:
+                failures.append(f"[{case_name}] #loop-bar is unexpectedly hidden")
+                continue
+
+            if not m["textContent"]:
+                failures.append(f"[{case_name}] #loop-bar-text is empty")
+
+            if m["textWidth"] <= 0 or m["textHeight"] <= 0:
+                failures.append(
+                    f"[{case_name}] #loop-bar-text has non-positive dimensions "
+                    f"({m['textWidth']:.1f}x{m['textHeight']:.1f}px)"
+                )
+
+            if m["textScrollWidth"] > m["textClientWidth"] + 1.0:
+                failures.append(
+                    f"[{case_name}] #loop-bar-text clips horizontally: "
+                    f"scrollWidth={m['textScrollWidth']} > clientWidth={m['textClientWidth']} "
+                    f"(text={m['textContent']!r})"
+                )
+
+            if m["textWhiteSpace"] != "normal" or m["textOverflow"] != "visible":
+                failures.append(
+                    f"[{case_name}] expected white-space:normal and overflow:visible, "
+                    f"got {m['textWhiteSpace']}/{m['textOverflow']}"
+                )
+
+            if m["barScrollWidth"] > m["barClientWidth"] + 1.0:
+                failures.append(
+                    f"[{case_name}] .loop-bar clips horizontally: "
+                    f"scrollWidth={m['barScrollWidth']} > clientWidth={m['barClientWidth']}"
+                )
+
+            if m["barLeft"] < -0.5 or m["barRight"] > m["innerWidth"] + 0.5:
+                failures.append(
+                    f"[{case_name}] .loop-bar outside viewport [0, {m['innerWidth']}]: "
+                    f"left={m['barLeft']:.1f}, right={m['barRight']:.1f}"
+                )
+
+            if m["docScrollWidth"] > m["innerWidth"] + 0.5:
+                failures.append(
+                    f"[{case_name}] page horizontal overflow: "
+                    f"scrollWidth={m['docScrollWidth']} > innerWidth={m['innerWidth']}"
+                )
+
+            if m["actionsLeft"] < -0.5 or m["actionsRight"] > m["innerWidth"] + 0.5:
+                failures.append(
+                    f"[{case_name}] .loop-bar-actions outside viewport [0, {m['innerWidth']}]: "
+                    f"left={m['actionsLeft']:.1f}, right={m['actionsRight']:.1f}"
+                )
+
+            for btn in m["visibleBtns"]:
+                if btn["left"] < -0.5 or btn["right"] > m["innerWidth"] + 0.5:
+                    failures.append(
+                        f"[{case_name}] #{btn['id']} outside viewport [0, {m['innerWidth']}]: "
+                        f"left={btn['left']:.1f}, right={btn['right']:.1f}"
+                    )
+                if btn["height"] < min_btn_height - 0.5:
+                    failures.append(
+                        f"[{case_name}] #{btn['id']} height too small: "
+                        f"{btn['height']:.1f}px (min {min_btn_height}px)"
+                    )
+
+            expected_dock_h = int(m["dockHeight"] + 0.9999)
+            if abs(m["dockHeightVar"] - expected_dock_h) > 1.5:
+                failures.append(
+                    f"[{case_name}] --dock-height ({m['dockHeightVar']:.1f}px) does not match "
+                    f"measured dock height ({m['dockHeight']:.1f}px)"
+                )
+
+            if m["dockPosition"] == "fixed":
+                if m["bodyPaddingBottom"] < m["dockHeight"] - 1.0:
+                    failures.append(
+                        f"[{case_name}] body padding-bottom ({m['bodyPaddingBottom']:.1f}px) "
+                        f"< dockHeight ({m['dockHeight']:.1f}px)"
+                    )
+                if m["scrollPaddingBottom"] < m["dockHeight"] - 1.0:
+                    failures.append(
+                        f"[{case_name}] html scroll-padding-bottom ({m['scrollPaddingBottom']:.1f}px) "
+                        f"< dockHeight ({m['dockHeight']:.1f}px)"
+                    )
+
+            if screenshot_dir and state_name == "quote-loop":
+                if m["dockPosition"] != "fixed":
+                    page.locator(".player-dock").scroll_into_view_if_needed()
+                out_file = screenshot_dir / f"{prefix}loop-bar-{sc['name']}-{state_name}.png"
+                page.screenshot(path=str(out_file))
+
+        # Verify rapid transitions immediately update --dock-height without stale cached values
+        if sc["name"] == "390x844-default":
+            rapid_results = page.evaluate(
+                """() => {
+                    const doc = document.documentElement;
+                    const dock = document.querySelector('.player-dock');
+                    const audio = document.getElementById('audio-el');
+                    if (audio) audio.muted = true;
+                    const check = (label) => {
+                        const actual = Math.ceil(dock.getBoundingClientRect().height);
+                        const varVal = parseFloat(doc.style.getPropertyValue('--dock-height')) || 0;
+                        return { label, actual, varVal };
+                    };
+                    const out = [];
+                    document.getElementById('btn-loop-clear').click();
+                    out.push(check('cleared'));
+                    document.getElementById('toggle-loop-range').click();
+                    out.push(check('pick-start'));
+                    document.querySelector('.word[data-widx="0"]').click();
+                    out.push(check('pick-end'));
+                    document.querySelector('button[aria-label^="Loop Quran or Hadith quote in chunk"]').click();
+                    if (audio) audio.pause();
+                    out.push(check('quote-loop'));
+                    document.getElementById('toggle-loop').click();
+                    if (audio) audio.pause();
+                    out.push(check('chunk-loop'));
+                    return out;
+                }"""
+            )
+            for item in rapid_results:
+                if abs(item["varVal"] - item["actual"]) > 1.5:
+                    failures.append(
+                        f"[loop-bar/rapid/{item['label']}] stale --dock-height: "
+                        f"var={item['varVal']}px vs actual={item['actual']}px"
+                    )
+
+        context.close()
+
+    return checked
+
+
 def run_checks(screenshot_dir: Path | None, prefix: str):
     httpd, port = start_static_server(REPO_ROOT)
     url = f"http://127.0.0.1:{port}/index.html"
     failures = []
+    loop_checks = 0
 
     if screenshot_dir:
         screenshot_dir.mkdir(parents=True, exist_ok=True)
@@ -231,6 +537,8 @@ def run_checks(screenshot_dir: Path | None, prefix: str):
                     f"(loop-on: {m_zoom_loop['dockHeight']:.1f}px)"
                 )
                 context.close()
+
+                loop_checks = run_loop_bar_checks(browser, url, screenshot_dir, prefix, failures)
             finally:
                 browser.close()
     finally:
@@ -243,8 +551,9 @@ def run_checks(screenshot_dir: Path | None, prefix: str):
         return 1
 
     print(
-        f"PASSED: All {len(VIEWPORT_WIDTHS) * 2 * 2} viewport/pointer/loop-bar combinations "
-        "have zero horizontal overflow, zero clipping, valid target sizes, and sufficient body padding."
+        f"PASSED: All {len(VIEWPORT_WIDTHS) * 2 * 2} viewport/pointer/loop-bar combinations and "
+        f"{loop_checks} loop-bar wrapping/reflow checks have zero horizontal overflow, zero clipping, "
+        "valid target sizes, and accurate --dock-height."
     )
     return 0
 
