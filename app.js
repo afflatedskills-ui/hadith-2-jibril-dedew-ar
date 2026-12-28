@@ -1217,7 +1217,6 @@
     iconPlay.hidden = playing;
     iconPause.hidden = !playing;
     btnPlayPause.setAttribute("aria-label", playing ? "Pause audio" : "Play audio");
-    btnPlayPause.setAttribute("aria-pressed", String(playing));
     if ("mediaSession" in navigator) {
       navigator.mediaSession.playbackState = playing ? "playing" : "paused";
     }
