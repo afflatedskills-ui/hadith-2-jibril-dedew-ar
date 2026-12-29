@@ -1589,5 +1589,13 @@
   }
   window.addEventListener("resize", syncChromeOffsets, { passive: true });
 
+  if (chunkNav) {
+    chunkNav.addEventListener("focusin", (e) => {
+      const pill = e.target && e.target.closest ? e.target.closest(".chunk-pill") : null;
+      if (!pill || chunkNav.scrollWidth <= chunkNav.clientWidth) return;
+      pill.scrollIntoView({ inline: "nearest", block: "nearest" });
+    });
+  }
+
   loadTranscript();
 })();
