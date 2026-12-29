@@ -97,7 +97,8 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
               paddingRight: parseFloat(firstStyle.paddingRight),
               paddingBottom: parseFloat(firstStyle.paddingBottom),
               paddingLeft: parseFloat(firstStyle.paddingLeft),
-              boxShadow: firstStyle.boxShadow,
+              borderTopWidth: firstStyle.borderTopWidth,
+              borderInlineStartWidth: firstStyle.borderInlineStartWidth,
               isActive: first.classList.contains('is-active'),
             },
             tenth: {
@@ -129,27 +130,31 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
             )
 
     # Verify @container transcript (inline-size > 38rem) padding: 1.25rem 1.45rem
+    # Active card compensates by -1px for its 2px border to prevent layout shift.
     rem = desktop_info["rootFontSize"]
     expected_block_wide = 1.25 * rem
     expected_inline_wide = 1.45 * rem
     for label in ("first", "tenth"):
         card = desktop_info[label]
-        if not math.isclose(card["paddingTop"], expected_block_wide, abs_tol=0.5):
+        border_comp = 1.0 if card.get("isActive") else 0.0
+        if not math.isclose(card["paddingTop"], expected_block_wide - border_comp, abs_tol=0.5):
             failures.append(
-                f"Expected {label} card wide padding-top ~{expected_block_wide:.1f}px "
-                f"(1.25rem), got {card['paddingTop']:.2f}px"
+                f"Expected {label} card wide padding-top ~{expected_block_wide - border_comp:.1f}px "
+                f"(1.25rem - {border_comp:.0f}px), got {card['paddingTop']:.2f}px"
             )
-        if not math.isclose(card["paddingRight"], expected_inline_wide, abs_tol=0.5):
+        if not math.isclose(card["paddingRight"], expected_inline_wide - border_comp, abs_tol=0.5):
             failures.append(
-                f"Expected {label} card wide padding-right ~{expected_inline_wide:.1f}px "
-                f"(1.45rem), got {card['paddingRight']:.2f}px"
+                f"Expected {label} card wide padding-right ~{expected_inline_wide - border_comp:.1f}px "
+                f"(1.45rem - {border_comp:.0f}px), got {card['paddingRight']:.2f}px"
             )
 
     if not desktop_info["first"]["isActive"]:
         failures.append("Expected first .segment-card to have .is-active on initial load")
-    if desktop_info["first"]["boxShadow"] in ("", "none"):
+    if desktop_info["first"]["borderTopWidth"] != "2px" or desktop_info["first"]["borderInlineStartWidth"] != "4px":
         failures.append(
-            f"Expected active .segment-card to preserve box-shadow, got '{desktop_info['first']['boxShadow']}'"
+            f"Expected active .segment-card to have 2px border and 4px inline-start accent, got "
+            f"borderTopWidth={desktop_info['first']['borderTopWidth']!r}, "
+            f"borderInlineStartWidth={desktop_info['first']['borderInlineStartWidth']!r}"
         )
 
     if screenshots_dir:
@@ -233,6 +238,7 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
           const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
           return {
             rootFontSize,
+            isActive: first.classList.contains('is-active'),
             paddingTop: parseFloat(style.paddingTop),
             paddingRight: parseFloat(style.paddingRight),
             contentVisibility: style.contentVisibility,
@@ -240,16 +246,17 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
         }"""
     )
     narrow_rem = narrow_info["rootFontSize"]
-    expected_block_narrow = 1.0 * narrow_rem
-    expected_inline_narrow = 1.05 * narrow_rem
+    narrow_comp = 1.0 if narrow_info["isActive"] else 0.0
+    expected_block_narrow = 1.0 * narrow_rem - narrow_comp
+    expected_inline_narrow = 1.05 * narrow_rem - narrow_comp
     if not math.isclose(narrow_info["paddingTop"], expected_block_narrow, abs_tol=0.5):
         failures.append(
-            f"Expected narrow card padding-top ~{expected_block_narrow:.1f}px (1rem), "
+            f"Expected narrow card padding-top ~{expected_block_narrow:.1f}px (1rem - {narrow_comp:.0f}px), "
             f"got {narrow_info['paddingTop']:.2f}px"
         )
     if not math.isclose(narrow_info["paddingRight"], expected_inline_narrow, abs_tol=0.5):
         failures.append(
-            f"Expected narrow card padding-right ~{expected_inline_narrow:.1f}px (1.05rem), "
+            f"Expected narrow card padding-right ~{expected_inline_narrow:.1f}px (1.05rem - {narrow_comp:.0f}px), "
             f"got {narrow_info['paddingRight']:.2f}px"
         )
     if narrow_info["contentVisibility"] != "auto":
