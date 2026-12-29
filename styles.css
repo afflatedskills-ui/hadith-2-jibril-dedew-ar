@@ -393,7 +393,10 @@ h1 {
   display: flex;
   gap: 0.4rem;
   overflow-x: auto;
-  padding-block: 0.15rem 0.25rem;
+  padding-block: 6px;
+  padding-inline: 6px;
+  margin-inline: -6px;
+  scroll-padding-inline: 6px;
   scrollbar-width: thin;
   -webkit-overflow-scrolling: touch;
 }
@@ -1235,5 +1238,7 @@ kbd {
   .chunk-strip {
     flex-wrap: wrap;
     overflow-x: visible;
+    margin-inline: 0;
+    padding-inline: 0;
   }
 }
