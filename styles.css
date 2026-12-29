@@ -490,6 +490,8 @@ main {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 382px;
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
