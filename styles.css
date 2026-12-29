@@ -788,9 +788,10 @@ body:not(.show-en) .translation-en {
 /* Active loop status bar inside player dock */
 .loop-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.4rem 0.6rem;
   padding: 0.32rem 0.65rem;
   background: var(--accent-soft);
   border: 1px solid var(--accent);
@@ -804,24 +805,28 @@ body:not(.show-en) .translation-en {
 }
 
 .loop-bar-info {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  align-items: flex-start;
   gap: 0.4rem;
   min-inline-size: 0;
-  flex: 1 1 auto;
+  flex: 1 1 12rem;
 }
 
 .loop-bar-icon {
   color: var(--accent);
   font-weight: 700;
+  line-height: 1.4;
   flex: 0 0 auto;
 }
 
 .loop-bar-text {
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.4;
+  min-inline-size: 0;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .loop-bar-count {
@@ -837,9 +842,12 @@ body:not(.show-en) .translation-en {
 
 .loop-bar-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
   flex: 0 0 auto;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
 }
 
 .loop-bar-btn {
