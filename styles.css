@@ -20,6 +20,13 @@
   --accent-soft-light: #e3f4f0;
   --accent-soft-dark: #13352f;
 
+  --state-active-bg-light: var(--accent-light);
+  --state-active-bg-dark: var(--accent-dark);
+  --state-active-fg-light: var(--accent-contrast-light);
+  --state-active-fg-dark: var(--accent-contrast-dark);
+  --state-active-border-light: #064438;
+  --state-active-border-dark: #a7f3d0;
+
   --highlight-bg-light: #b45309;
   --highlight-bg-dark: #f59e0b;
   --highlight-text-light: #ffffff;
@@ -69,6 +76,11 @@
   --accent: var(--accent-light);
   --accent-contrast: var(--accent-contrast-light);
   --accent-soft: var(--accent-soft-light);
+  --state-active-bg: var(--state-active-bg-light);
+  --state-active-fg: var(--state-active-fg-light);
+  --state-active-border: var(--state-active-border-light);
+  --state-border-width-active: 2px;
+  --card-accent-width: 4px;
   --highlight-bg: var(--highlight-bg-light);
   --highlight-text: var(--highlight-text-light);
   --loop-bg: var(--loop-bg-light);
@@ -109,6 +121,9 @@
     --accent: var(--accent-dark);
     --accent-contrast: var(--accent-contrast-dark);
     --accent-soft: var(--accent-soft-dark);
+    --state-active-bg: var(--state-active-bg-dark);
+    --state-active-fg: var(--state-active-fg-dark);
+    --state-active-border: var(--state-active-border-dark);
     --highlight-bg: var(--highlight-bg-dark);
     --highlight-text: var(--highlight-text-dark);
     --loop-bg: var(--loop-bg-dark);
@@ -140,6 +155,9 @@
     --accent: light-dark(var(--accent-light), var(--accent-dark));
     --accent-contrast: light-dark(var(--accent-contrast-light), var(--accent-contrast-dark));
     --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+    --state-active-bg: light-dark(var(--state-active-bg-light), var(--state-active-bg-dark));
+    --state-active-fg: light-dark(var(--state-active-fg-light), var(--state-active-fg-dark));
+    --state-active-border: light-dark(var(--state-active-border-light), var(--state-active-border-dark));
     --highlight-bg: light-dark(var(--highlight-bg-light), var(--highlight-bg-dark));
     --highlight-text: light-dark(var(--highlight-text-light), var(--highlight-text-dark));
     --loop-bg: light-dark(var(--loop-bg-light), var(--loop-bg-dark));
@@ -175,6 +193,9 @@
   --accent: var(--accent-dark);
   --accent-contrast: var(--accent-contrast-dark);
   --accent-soft: var(--accent-soft-dark);
+  --state-active-bg: var(--state-active-bg-dark);
+  --state-active-fg: var(--state-active-fg-dark);
+  --state-active-border: var(--state-active-border-dark);
   --highlight-bg: var(--highlight-bg-dark);
   --highlight-text: var(--highlight-text-dark);
   --loop-bg: var(--loop-bg-dark);
@@ -378,14 +399,23 @@ h1 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.32rem;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .chip[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--state-active-bg);
+  border: var(--state-border-width-active) solid var(--state-active-border);
+  color: var(--state-active-fg);
   font-weight: 600;
+  padding: calc(0.35rem - 1px) calc(0.75rem - 1px);
+}
+
+.chip[aria-pressed="true"]::before {
+  content: "✓";
+  content: "✓" / "";
+  font-weight: 700;
+  line-height: 1;
 }
 
 /* Horizontal chunk jump strip */
@@ -421,9 +451,11 @@ h1 {
 }
 
 .chunk-pill.is-active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--state-active-bg);
+  border: var(--state-border-width-active) solid var(--state-active-border);
+  color: var(--state-active-fg);
+  padding: calc(0.25rem - 1px) calc(0.65rem - 1px);
+  box-shadow: inset 0 -3px 0 currentColor;
 }
 
 /* Main transcript container */
@@ -486,10 +518,13 @@ main {
 
 /* Segment card */
 .segment-card {
+  --card-pad-block: 1rem;
+  --card-pad-inline: 1.05rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 1rem 1.05rem;
+  padding-block: var(--card-pad-block);
+  padding-inline: var(--card-pad-inline);
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -500,13 +535,18 @@ main {
 
 @container transcript (inline-size > 38rem) {
   .segment-card {
-    padding: 1.25rem 1.45rem;
+    --card-pad-block: 1.25rem;
+    --card-pad-inline: 1.45rem;
   }
 }
 
 .segment-card.is-active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  border: var(--state-border-width-active) solid var(--state-active-border);
+  border-inline-start: var(--card-accent-width) solid var(--state-active-border);
+  padding-block: calc(var(--card-pad-block) - (var(--state-border-width-active) - 1px));
+  padding-inline-end: calc(var(--card-pad-inline) - (var(--state-border-width-active) - 1px));
+  padding-inline-start: calc(var(--card-pad-inline) - (var(--card-accent-width) - 1px));
+  box-shadow: none;
 }
 
 .segment-header {
@@ -577,9 +617,17 @@ main {
 }
 
 .segment-loop-btn[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--state-active-bg);
+  border: var(--state-border-width-active) solid var(--state-active-border);
+  color: var(--state-active-fg);
+  padding: calc(0.2rem - 1px) calc(0.65rem - 1px);
+}
+
+.segment-loop-btn[aria-pressed="true"]::before {
+  content: "✓";
+  content: "✓" / "";
+  font-weight: 700;
+  line-height: 1;
 }
 
 .segment-duration {
@@ -663,33 +711,6 @@ body.is-picking-loop .word {
 
 .word.is-active .quote-mark {
   color: var(--highlight-text);
-}
-
-@media (forced-colors: active) {
-  .word {
-    border-bottom: none;
-  }
-
-  .word.is-loop-range {
-    border-bottom: 2px dashed CanvasText;
-  }
-
-  .word.is-loop-start,
-  .word.is-loop-end {
-    border-bottom: 3px solid CanvasText;
-  }
-
-  .word.is-active {
-    forced-color-adjust: none;
-    background-color: Highlight;
-    color: HighlightText;
-    box-shadow: none;
-    border-bottom: 3px solid HighlightText;
-  }
-
-  .word.is-active .quote-mark {
-    color: HighlightText;
-  }
 }
 
 .sep-punct {
@@ -1040,7 +1061,7 @@ body:not(.show-en) .translation-en {
 
 .play-btn {
   appearance: none;
-  border: none;
+  border: 2px solid transparent;
   background: var(--accent);
   color: var(--accent-contrast);
   border-radius: 999px;
@@ -1202,6 +1223,10 @@ kbd {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
   flex: 0 0 auto;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
@@ -1212,9 +1237,17 @@ kbd {
 }
 
 .dock-action-btn[aria-pressed="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--state-active-bg);
+  border: var(--state-border-width-active) solid var(--state-active-border);
+  color: var(--state-active-fg);
+  padding-inline: calc(0.65rem - 1px);
+}
+
+.dock-action-btn[aria-pressed="true"]::before {
+  content: "✓";
+  content: "✓" / "";
+  font-weight: 700;
+  line-height: 1;
 }
 
 /* Unpin chrome and wrap chunk strip on short viewports (e.g. 400% zoom or 200% text resize) */
@@ -1240,5 +1273,59 @@ kbd {
     overflow-x: visible;
     margin-inline: 0;
     padding-inline: 0;
+  }
+}
+
+/* Unified Forced Colors / Windows High Contrast layer */
+@media (forced-colors: active) {
+  :where(a:any-link, button, input):focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .chip[aria-pressed="true"],
+  .segment-loop-btn[aria-pressed="true"],
+  .dock-action-btn[aria-pressed="true"],
+  .chunk-pill.is-active,
+  .segment-card.is-active .segment-play-btn {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+
+  .segment-card.is-active {
+    border-color: Highlight;
+    border-inline-start-color: Highlight;
+  }
+
+  .play-btn {
+    border: 2px solid ButtonText;
+    box-shadow: none;
+  }
+
+  .word {
+    border-bottom: none;
+  }
+
+  .word.is-loop-range {
+    border-bottom: 2px dashed CanvasText;
+  }
+
+  .word.is-loop-start,
+  .word.is-loop-end {
+    border-bottom: 3px solid CanvasText;
+  }
+
+  .word.is-active {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+    border-bottom: 3px solid HighlightText;
+  }
+
+  .word.is-active .quote-mark {
+    color: HighlightText;
   }
 }
