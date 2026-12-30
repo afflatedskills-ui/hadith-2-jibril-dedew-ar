@@ -1,0 +1,189 @@
+/* Hadith 4 (Matn-only) additions matching ../styles.css design tokens */
+
+.hadith-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.hadith-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid var(--border, var(--border-light));
+  background: var(--surface, var(--surface-light));
+  color: var(--text-muted, var(--text-muted-light));
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.hadith-nav-pill:hover {
+  border-color: var(--accent, var(--accent-light));
+  color: var(--text, var(--text-light));
+}
+
+.hadith-nav-pill[aria-current="page"] {
+  background: var(--accent, var(--accent-light));
+  border-color: var(--accent, var(--accent-light));
+  color: var(--accent-contrast, var(--accent-contrast-light));
+}
+
+.dorar-section {
+  margin-top: 2rem;
+  margin-bottom: 2.5rem;
+  background: var(--surface, var(--surface-light));
+  border: 1px solid var(--border, var(--border-light));
+  border-radius: 16px;
+  padding: 1.25rem;
+}
+
+.dorar-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.9rem;
+}
+
+.dorar-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text, var(--text-light));
+}
+
+.dorar-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.dorar-links a {
+  color: var(--accent, var(--accent-light));
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.riwayah-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+}
+
+.riwayah-tab {
+  font-family: "Noto Naskh Arabic", "Inter", system-ui, sans-serif;
+  font-size: 0.9rem;
+  font-weight: 600;
+  padding: 0.4rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--border, var(--border-light));
+  background: var(--surface-elevated, var(--surface-elevated-light));
+  color: var(--text, var(--text-light));
+  cursor: pointer;
+}
+
+.riwayah-tab[aria-selected="true"] {
+  background: var(--accent, var(--accent-light));
+  border-color: var(--accent, var(--accent-light));
+  color: var(--accent-contrast, var(--accent-contrast-light));
+}
+
+.riwayah-panel[hidden] {
+  display: none;
+}
+
+.dorar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 0 0 0.85rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 10px;
+  background: var(--surface-elevated, var(--surface-elevated-light));
+  font-family: "Noto Naskh Arabic", system-ui, sans-serif;
+  font-size: 0.9rem;
+  color: var(--text-muted, var(--text-muted-light));
+}
+
+.dorar-meta strong {
+  color: var(--text, var(--text-light));
+}
+
+.dorar-badge {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-soft, var(--accent-soft-light));
+  color: var(--accent, var(--accent-light));
+  font-weight: 700;
+}
+
+.dorar-matn {
+  margin: 0;
+  font-family: "Noto Naskh Arabic", serif;
+  font-size: clamp(1.2rem, 2.4vw, 1.45rem);
+  line-height: 2.05;
+  color: var(--text, var(--text-light));
+}
+
+.variations-block {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border, var(--border-light));
+}
+
+.variations-block h3 {
+  margin: 0 0 0.75rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text, var(--text-light));
+}
+
+.variations-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.variations-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.variations-table th,
+.variations-table td {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--border, var(--border-light));
+  vertical-align: top;
+  text-align: left;
+}
+
+.variations-table th {
+  font-weight: 700;
+  color: var(--text-muted, var(--text-muted-light));
+  background: var(--surface-elevated, var(--surface-elevated-light));
+  white-space: nowrap;
+}
+
+.variations-table td[lang="ar"] {
+  font-family: "Noto Naskh Arabic", serif;
+  font-size: 1rem;
+  line-height: 1.7;
+  text-align: right;
+  direction: rtl;
+}
+
+@media (max-width: 600px) {
+  .dorar-section {
+    padding: 1rem;
+  }
+}
