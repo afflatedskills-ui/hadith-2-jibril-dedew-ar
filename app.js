@@ -52,6 +52,7 @@
   let segmentEls = [];
   let segmentNoteTargets = []; // Per-segment { ar, ms, en } DOM containers and anchor nodes
   let chunkPillEls = [];
+  let segmentPlayBtns = [];
   let segmentLoopBtns = [];
   let segmentQuoteLoopBtns = [];
   let segmentQuotes = []; // Per-segment array of { startIdx, endIdx, segIdx }
@@ -355,6 +356,7 @@
     document.body.classList.toggle("has-loop-bar", hasLoopBar);
     document.documentElement.classList.toggle("has-loop-bar", hasLoopBar);
     syncChromeOffsets();
+    syncPlaybackControls();
   }
 
   function clearAllLoops(silent = false) {
@@ -690,6 +692,7 @@
     segmentEls = [];
     segmentNoteTargets = [];
     chunkPillEls = [];
+    segmentPlayBtns = [];
     segmentLoopBtns = [];
     segmentQuoteLoopBtns = [];
     segmentQuotes = [];
@@ -731,14 +734,25 @@
       const playChunkBtn = document.createElement("button");
       playChunkBtn.type = "button";
       playChunkBtn.className = "segment-play-btn";
+      playChunkBtn.setAttribute("aria-pressed", "false");
       playChunkBtn.setAttribute("aria-label", `Play chunk ${segIdx + 1} starting at ${seg.ts}`);
-      playChunkBtn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>${seg.ts}</span>`;
+      playChunkBtn.innerHTML =
+        `<svg class="segment-play-icon" aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>` +
+        `<svg class="segment-pause-icon is-hidden" aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" hidden><path d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>` +
+        `<span>${seg.ts}</span>`;
       playChunkBtn.addEventListener("click", () => {
-        if (activeSegIdx === segIdx && !audio.paused && !state.loopRange) {
+        if (isChunkPlaying(segIdx)) {
           audio.pause();
         } else {
           playChunk(segIdx, true);
         }
+      });
+      segmentPlayBtns.push({
+        btn: playChunkBtn,
+        playIcon: playChunkBtn.querySelector(".segment-play-icon"),
+        pauseIcon: playChunkBtn.querySelector(".segment-pause-icon"),
+        segIdx,
+        ts: seg.ts,
       });
 
       const durSpan = document.createElement("span");
@@ -864,6 +878,7 @@
     segmentsContainer.replaceChildren(segFrag);
     setActiveSegment(0, false);
     updateLoopVisuals();
+    syncPlaybackControls();
     setupMediaSession();
     clearAlert();
     announceStatus(`Transcript loaded, ${data.segments.length} chunks ready`);
@@ -922,6 +937,7 @@
       if (state.loopChunk && !state.loopRange) {
         updateLoopVisuals();
       }
+      syncPlaybackControls();
     }
   }
 
@@ -1271,11 +1287,57 @@
     }
   }
 
+  function isChunkPlaying(segIdx) {
+    return activeSegIdx === segIdx && !audio.paused && !audio.ended && !state.loopRange;
+  }
+
+  function syncPlayPauseControl(btn, playIcon, pauseIcon, { playing, playLabel, pauseLabel, togglePressed = true }) {
+    if (!btn) return;
+    if (playIcon) {
+      playIcon.toggleAttribute("hidden", playing);
+      playIcon.classList.toggle("is-hidden", playing);
+      playIcon.hidden = playing;
+    }
+    if (pauseIcon) {
+      pauseIcon.toggleAttribute("hidden", !playing);
+      pauseIcon.classList.toggle("is-hidden", !playing);
+      pauseIcon.hidden = !playing;
+    }
+    const nextLabel = playing ? pauseLabel : playLabel;
+    if (btn.getAttribute("aria-label") !== nextLabel) {
+      btn.setAttribute("aria-label", nextLabel);
+    }
+    if (togglePressed) {
+      const nextPressed = String(playing);
+      if (btn.getAttribute("aria-pressed") !== nextPressed) {
+        btn.setAttribute("aria-pressed", nextPressed);
+      }
+    }
+  }
+
+  function syncPlaybackControls() {
+    const playing = !audio.paused && !audio.ended;
+    syncPlayPauseControl(btnPlayPause, iconPlay, iconPause, {
+      playing,
+      playLabel: "Play audio",
+      pauseLabel: "Pause audio",
+      togglePressed: false,
+    });
+
+    for (let i = 0; i < segmentPlayBtns.length; i++) {
+      const entry = segmentPlayBtns[i];
+      syncPlayPauseControl(entry.btn, entry.playIcon, entry.pauseIcon, {
+        playing: isChunkPlaying(i),
+        playLabel: `Play chunk ${i + 1} starting at ${entry.ts}`,
+        pauseLabel: `Pause chunk ${i + 1} at ${entry.ts}`,
+        togglePressed: true,
+      });
+    }
+  }
+
   function updatePlayButton() {
     const playing = !audio.paused && !audio.ended;
-    iconPlay.hidden = playing;
-    iconPause.hidden = !playing;
-    btnPlayPause.setAttribute("aria-label", playing ? "Pause audio" : "Play audio");
+    syncPlaybackControls();
     if ("mediaSession" in navigator) {
       navigator.mediaSession.playbackState = playing ? "playing" : "paused";
     }

@@ -225,6 +225,11 @@
   box-sizing: border-box;
 }
 
+[hidden],
+.is-hidden {
+  display: none;
+}
+
 :root.has-loop-bar,
 :root.has-player-alert {
   --dock-height: calc(11.25rem + env(safe-area-inset-bottom, 0px));
@@ -584,12 +589,29 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 .segment-card.is-active .segment-play-btn {
-  background: var(--accent);
+  background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent-contrast);
+  color: var(--accent);
+}
+
+.segment-play-btn[aria-pressed="true"],
+.segment-card.is-active .segment-play-btn[aria-pressed="true"] {
+  background: var(--state-active-bg);
+  border: var(--state-border-width-active) solid var(--state-active-border);
+  color: var(--state-active-fg);
+  padding: calc(0.25rem - 1px) calc(0.75rem - 1px) calc(0.25rem - 1px) calc(0.55rem - 1px);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segment-play-btn {
+    transition: none;
+  }
 }
 
 .segment-loop-btn {
@@ -1286,11 +1308,13 @@ kbd {
   .segment-loop-btn[aria-pressed="true"],
   .dock-action-btn[aria-pressed="true"],
   .chunk-pill.is-active,
-  .segment-card.is-active .segment-play-btn {
+  .segment-card.is-active .segment-play-btn,
+  .segment-play-btn[aria-pressed="true"] {
     forced-color-adjust: none;
     background: Highlight;
     border-color: Highlight;
     color: HighlightText;
+    box-shadow: none;
   }
 
   .segment-card.is-active {
