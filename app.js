@@ -381,6 +381,10 @@
     toggleLoopRange.setAttribute("aria-pressed", String(state.pickMode !== "idle" || Boolean(state.loopRange)));
 
     // Loop status bar in player dock
+    const activeEl = document.activeElement;
+    const focusWasInLoopBar = Boolean(loopBar && activeEl && loopBar.contains(activeEl));
+    const focusWasOnRepick = Boolean(btnLoopRepick && activeEl === btnLoopRepick);
+
     if (state.pickMode === "start") {
       loopBar.hidden = false;
       loopBarText.textContent = "Tap the start word (A) to loop";
@@ -415,6 +419,18 @@
       btnLoopClear.textContent = "Clear";
     } else {
       loopBar.hidden = true;
+    }
+
+    if (focusWasOnRepick && !loopBar.hidden && btnLoopRepick.hidden) {
+      if (btnLoopClear && btnLoopClear.isConnected && !btnLoopClear.hidden && !btnLoopClear.disabled) {
+        btnLoopClear.focus({ preventScroll: true });
+      } else if (btnPlayPause && btnPlayPause.isConnected && !btnPlayPause.hidden && !btnPlayPause.disabled) {
+        btnPlayPause.focus({ preventScroll: true });
+      }
+    } else if (focusWasInLoopBar && loopBar.hidden) {
+      if (btnPlayPause && btnPlayPause.isConnected && !btnPlayPause.hidden && !btnPlayPause.disabled) {
+        btnPlayPause.focus({ preventScroll: true });
+      }
     }
 
     const hasLoopBar = !loopBar.hidden;
