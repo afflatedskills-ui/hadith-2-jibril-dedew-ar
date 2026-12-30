@@ -675,6 +675,186 @@ def run_suite(screenshot_dir: Path | None = None) -> int:
                 context.close()
 
                 # --------------------------------------------------------------
+                # Scenario 9: Keyboard focus restoration on .transcript-retry-btn
+                # (retry fails, retry succeeds, #btn-alert-retry intact, user tabs away)
+                # --------------------------------------------------------------
+                context = browser.new_context(viewport={"width": 1280, "height": 800})
+                page = context.new_page()
+                page.add_init_script(LIVE_REGION_OBSERVER_SCRIPT)
+                page.route("**://fonts.googleapis.com/**", lambda r: r.abort())
+                page.route("**://fonts.gstatic.com/**", lambda r: r.abort())
+
+                retry_mode = {"fail": True, "hold": False, "pending_route": None}
+
+                def handle_transcript_s9(route):
+                    if retry_mode["hold"]:
+                        retry_mode["pending_route"] = route
+                        return
+                    if retry_mode["fail"]:
+                        route.fulfill(status=500, content_type="text/plain", body="Internal Server Error")
+                    else:
+                        route.continue_()
+
+                def release_pending_transcript():
+                    route = retry_mode["pending_route"]
+                    retry_mode["pending_route"] = None
+                    if route is None:
+                        return
+                    if retry_mode["fail"]:
+                        route.fulfill(status=500, content_type="text/plain", body="Internal Server Error")
+                    else:
+                        route.continue_()
+
+                page.route("**/data/transcript.json", handle_transcript_s9)
+                page.goto(url, wait_until="domcontentloaded")
+                page.wait_for_selector(".transcript-retry-btn", timeout=5000)
+
+                # 9a: Retry via Enter fails again -> focus anchors on #transcript-root during load,
+                # then lands on the new .transcript-retry-btn with :focus-visible
+                retry_mode["fail"] = True
+                retry_mode["hold"] = True
+                page.locator(".transcript-retry-btn").focus()
+                page.keyboard.press("Enter")
+                page.wait_for_function(
+                    "() => Boolean(document.querySelector('#segments-container .loading-state:not(.transcript-error)'))",
+                    timeout=5000,
+                )
+                s9a_loading = page.evaluate(
+                    """() => ({
+                      activeId: document.activeElement ? document.activeElement.id : null,
+                      activeTag: document.activeElement ? document.activeElement.tagName : null,
+                    })"""
+                )
+                if s9a_loading["activeId"] != "transcript-root" or s9a_loading["activeTag"] == "BODY":
+                    failures.append(
+                        f"[S9a] Focus must anchor on #transcript-root during retry load: {s9a_loading}"
+                    )
+
+                retry_mode["hold"] = False
+                release_pending_transcript()
+                page.wait_for_selector(".transcript-retry-btn", timeout=5000)
+                s9a_failed = page.evaluate(
+                    """() => {
+                      const active = document.activeElement;
+                      return {
+                        activeTag: active ? active.tagName : null,
+                        isRetryBtn: Boolean(active && active.classList.contains('transcript-retry-btn')),
+                        focusVisible: Boolean(active && active.matches(':focus-visible')),
+                      };
+                    }"""
+                )
+                if (
+                    s9a_failed["activeTag"] == "BODY"
+                    or not s9a_failed["isRetryBtn"]
+                    or not s9a_failed["focusVisible"]
+                ):
+                    failures.append(
+                        f"[S9a] Repeated retry failure must focus new .transcript-retry-btn with :focus-visible: {s9a_failed}"
+                    )
+
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "transcript-retry-fail-focus.png"))
+
+                # 9b: Retry via Enter succeeds -> focus anchors on #transcript-root during load,
+                # then lands on first .segment-play-btn with :focus-visible
+                retry_mode["fail"] = False
+                retry_mode["hold"] = True
+                page.keyboard.press("Enter")
+                page.wait_for_function(
+                    "() => Boolean(document.querySelector('#segments-container .loading-state:not(.transcript-error)'))",
+                    timeout=5000,
+                )
+                s9b_loading = page.evaluate(
+                    """() => ({
+                      activeId: document.activeElement ? document.activeElement.id : null,
+                      activeTag: document.activeElement ? document.activeElement.tagName : null,
+                    })"""
+                )
+                if s9b_loading["activeId"] != "transcript-root" or s9b_loading["activeTag"] == "BODY":
+                    failures.append(
+                        f"[S9b] Focus must anchor on #transcript-root during succeeding retry load: {s9b_loading}"
+                    )
+
+                retry_mode["hold"] = False
+                release_pending_transcript()
+                page.wait_for_selector(".segment-card", timeout=5000)
+                s9b_loaded = page.evaluate(
+                    """() => {
+                      const active = document.activeElement;
+                      const firstPlay = document.querySelector('#segments-container .segment-play-btn');
+                      return {
+                        activeTag: active ? active.tagName : null,
+                        isFirstPlayBtn: Boolean(active && firstPlay && active === firstPlay),
+                        focusVisible: Boolean(active && active.matches(':focus-visible')),
+                      };
+                    }"""
+                )
+                if (
+                    s9b_loaded["activeTag"] == "BODY"
+                    or not s9b_loaded["isFirstPlayBtn"]
+                    or not s9b_loaded["focusVisible"]
+                ):
+                    failures.append(
+                        f"[S9b] Successful retry must focus first .segment-play-btn with :focus-visible: {s9b_loaded}"
+                    )
+
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "transcript-retry-success-focus.png"))
+
+                # 9c: #btn-alert-retry still restores focus to #btn-play-pause and keeps it there
+                retry_mode["fail"] = True
+                retry_mode["hold"] = False
+                page.goto(url, wait_until="domcontentloaded")
+                page.wait_for_selector(".transcript-retry-btn", timeout=5000)
+                page.wait_for_function(
+                    "() => !document.getElementById('player-alert').hidden",
+                    timeout=5000,
+                )
+                retry_mode["fail"] = False
+                page.locator("#btn-alert-retry").focus()
+                page.keyboard.press("Enter")
+                page.wait_for_selector(".segment-card", timeout=5000)
+                s9c_alert_retry = page.evaluate(
+                    """() => ({
+                      activeId: document.activeElement ? document.activeElement.id : null,
+                      activeTag: document.activeElement ? document.activeElement.tagName : null,
+                    })"""
+                )
+                if s9c_alert_retry["activeId"] != "btn-play-pause" or s9c_alert_retry["activeTag"] == "BODY":
+                    failures.append(
+                        f"[S9c] #btn-alert-retry must keep focus on #btn-play-pause: {s9c_alert_retry}"
+                    )
+
+                # 9d: User tabs away during in-flight retry -> loadTranscript must not steal focus back
+                retry_mode["fail"] = True
+                retry_mode["hold"] = False
+                page.goto(url, wait_until="domcontentloaded")
+                page.wait_for_selector(".transcript-retry-btn", timeout=5000)
+                retry_mode["fail"] = False
+                retry_mode["hold"] = True
+                page.locator(".transcript-retry-btn").focus()
+                page.keyboard.press("Enter")
+                page.wait_for_function(
+                    "() => Boolean(document.querySelector('#segments-container .loading-state:not(.transcript-error)'))",
+                    timeout=5000,
+                )
+                page.locator("#toggle-vowels").focus()
+                retry_mode["hold"] = False
+                release_pending_transcript()
+                page.wait_for_selector(".segment-card", timeout=5000)
+                s9d_moved = page.evaluate(
+                    """() => ({
+                      activeId: document.activeElement ? document.activeElement.id : null,
+                    })"""
+                )
+                if s9d_moved["activeId"] != "toggle-vowels":
+                    failures.append(
+                        f"[S9d] Focus moved away during retry must be preserved: {s9d_moved}"
+                    )
+
+                context.close()
+
+                # --------------------------------------------------------------
                 # Scenario 7: Narrow viewport (320px) reflow with alert + loop bar
                 # --------------------------------------------------------------
                 context = browser.new_context(

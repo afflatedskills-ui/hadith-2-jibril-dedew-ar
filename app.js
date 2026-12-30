@@ -1529,6 +1529,25 @@
 
   function loadTranscript() {
     const token = ++transcriptLoadToken;
+    const transcriptRoot = document.getElementById("transcript-root");
+    const focusWasInSegments = Boolean(
+      document.activeElement && segmentsContainer.contains(document.activeElement)
+    );
+    if (focusWasInSegments && transcriptRoot && transcriptRoot.isConnected) {
+      transcriptRoot.focus({ preventScroll: true });
+    }
+
+    function shouldRestoreFocus() {
+      if (!focusWasInSegments) return false;
+      const active = document.activeElement;
+      return (
+        !active ||
+        active === document.body ||
+        active === document.documentElement ||
+        active === transcriptRoot
+      );
+    }
+
     const loadingDiv = document.createElement("div");
     loadingDiv.className = "loading-state";
     loadingDiv.lang = "en";
@@ -1543,6 +1562,16 @@
       .then((transcript) => {
         if (token !== transcriptLoadToken) return;
         renderTranscript(transcript);
+        if (shouldRestoreFocus()) {
+          const firstPlayBtn = Array.from(
+            segmentsContainer.querySelectorAll(".segment-play-btn")
+          ).find((btn) => isVisibleFocusable(btn));
+          if (firstPlayBtn) {
+            firstPlayBtn.focus();
+          } else if (transcriptRoot && transcriptRoot.isConnected) {
+            transcriptRoot.focus({ preventScroll: true });
+          }
+        }
       })
       .catch((err) => {
         if (token !== transcriptLoadToken) return;
@@ -1574,6 +1603,14 @@
           source: "transcript",
           onRetry: () => loadTranscript(),
         });
+
+        if (shouldRestoreFocus()) {
+          if (isVisibleFocusable(retryBtn)) {
+            retryBtn.focus();
+          } else if (transcriptRoot && transcriptRoot.isConnected) {
+            transcriptRoot.focus({ preventScroll: true });
+          }
+        }
       });
   }
 
