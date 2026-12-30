@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """
 Playwright regression test and 4x CPU CDP benchmark for `.segment-card`
-CSS `content-visibility: auto` and `contain-intrinsic-size: auto 382px`.
+CSS `contain: layout style` (replacing `content-visibility: auto`).
 
 Verifies:
-1. `.segment-card` computes `content-visibility: auto` and
-   `contain-intrinsic-size: auto 382px`.
-2. `@container transcript (inline-size > 38rem)` padding (`1.25rem 1.45rem`)
+1. `.segment-card` computes `content-visibility: visible` and
+   `contain: layout style` (without paint containment or intrinsic-size skipping).
+2. CDP `Accessibility.getFullAXTree` at `scrollY=0` exposes all 16 populated
+   `<article>` nodes (0 empty articles), 73 buttons, 18 links, and full
+   `StaticText` counts on both desktop (1280x800) and mobile (390x844).
+3. `@container transcript (inline-size > 38rem)` padding (`1.25rem 1.45rem`)
    stays intact at 1280x800 and falls back to `1rem 1.05rem` at 390x844.
-3. `scrollIntoView` to `#chunk-10` lands inside the viewport with rendered
-   dimensions and content, and `.segment-card.is-active` retains `box-shadow`.
-4. Optional `--benchmark` / `--benchmark-only` mode measures median initial
+4. `scrollIntoView` to `#chunk-10` lands inside the viewport with rendered
+   dimensions and content, and `.segment-card.is-active` retains its active
+   border and inline-start accent.
+5. Optional `--benchmark` / `--benchmark-only` mode measures median initial
    render and `#toggle-theme`, `#toggle-vowels`, `#toggle-notes`, `#toggle-loop`
    latencies over 5 runs at 4x CPU throttling (1280x800).
 
@@ -62,6 +66,65 @@ def start_static_server(directory: Path):
     return httpd, port
 
 
+def check_ax_tree_at_top(
+    context,
+    page,
+    viewport_label: str,
+    expected_static_text: int,
+    failures: list[str],
+) -> None:
+    scroll_y = page.evaluate("() => window.scrollY")
+    if scroll_y != 0:
+        failures.append(f"[{viewport_label}] Expected scrollY=0 before AXTree capture, got {scroll_y}")
+
+    cdp = context.new_cdp_session(page)
+    try:
+        tree = cdp.send("Accessibility.getFullAXTree")
+    finally:
+        cdp.detach()
+
+    nodes = tree.get("nodes", [])
+    articles = [
+        n for n in nodes
+        if (n.get("role") or {}).get("value") == "article" and not n.get("ignored")
+    ]
+    empty_articles = [n for n in articles if not n.get("childIds")]
+    buttons = [
+        n for n in nodes
+        if (n.get("role") or {}).get("value") == "button" and not n.get("ignored")
+    ]
+    links = [
+        n for n in nodes
+        if (n.get("role") or {}).get("value") == "link" and not n.get("ignored")
+    ]
+    static_texts = [
+        n for n in nodes
+        if (n.get("role") or {}).get("value") == "StaticText" and not n.get("ignored")
+    ]
+
+    if len(articles) != 16:
+        failures.append(
+            f"[{viewport_label}] Expected 16 <article> nodes in AXTree at scrollY=0, got {len(articles)}"
+        )
+    if len(empty_articles) != 0:
+        failures.append(
+            f"[{viewport_label}] Expected 0 empty <article> nodes in AXTree at scrollY=0, got {len(empty_articles)}"
+        )
+    if len(buttons) != 73:
+        failures.append(
+            f"[{viewport_label}] Expected 73 button nodes in AXTree at scrollY=0, got {len(buttons)}"
+        )
+    if len(links) != 18:
+        failures.append(
+            f"[{viewport_label}] Expected 18 link nodes in AXTree at scrollY=0, got {len(links)}"
+        )
+    if len(static_texts) != expected_static_text:
+        failures.append(
+            f"[{viewport_label}] Expected {expected_static_text} StaticText nodes in AXTree at scrollY=0, "
+            f"got {len(static_texts)}"
+        )
+
+
 def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> list[str]:
     failures: list[str] = []
     page_errors: list[str] = []
@@ -74,7 +137,9 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
     page = context.new_page()
     page.on("pageerror", lambda err: page_errors.append(str(err)))
     page.goto(url, wait_until="networkidle")
-    page.wait_for_selector("#chunk-10")
+    page.wait_for_selector("#chunk-15")
+
+    check_ax_tree_at_top(context, page, "desktop 1280x800", 1763, failures)
 
     desktop_info = page.evaluate(
         """() => {
@@ -89,10 +154,7 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
             rootFontSize,
             first: {
               contentVisibility: firstStyle.contentVisibility,
-              containIntrinsicSize: firstStyle.containIntrinsicSize,
-              containIntrinsicBlockSize: firstStyle.containIntrinsicBlockSize,
-              containIntrinsicWidth: firstStyle.containIntrinsicWidth,
-              containIntrinsicHeight: firstStyle.containIntrinsicHeight,
+              contain: firstStyle.contain,
               paddingTop: parseFloat(firstStyle.paddingTop),
               paddingRight: parseFloat(firstStyle.paddingRight),
               paddingBottom: parseFloat(firstStyle.paddingBottom),
@@ -103,8 +165,7 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
             },
             tenth: {
               contentVisibility: tenthStyle.contentVisibility,
-              containIntrinsicSize: tenthStyle.containIntrinsicSize,
-              containIntrinsicBlockSize: tenthStyle.containIntrinsicBlockSize,
+              contain: tenthStyle.contain,
               paddingTop: parseFloat(tenthStyle.paddingTop),
               paddingRight: parseFloat(tenthStyle.paddingRight),
             },
@@ -117,16 +178,13 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
 
     for label in ("first", "tenth"):
         card = desktop_info[label]
-        if card["contentVisibility"] != "auto":
+        if card["contentVisibility"] != "visible":
             failures.append(
-                f"Expected {label} .segment-card content-visibility 'auto', got '{card['contentVisibility']}'"
+                f"Expected {label} .segment-card content-visibility 'visible', got '{card['contentVisibility']}'"
             )
-        cis = card["containIntrinsicSize"]
-        cib = card["containIntrinsicBlockSize"]
-        if "auto 382px" not in cis or cib != "auto 382px":
+        if card["contain"] != "layout style":
             failures.append(
-                f"Expected {label} .segment-card contain-intrinsic-size 'auto 382px' "
-                f"(block-size 'auto 382px'), got size='{cis}', block='{cib}'"
+                f"Expected {label} .segment-card contain 'layout style', got '{card['contain']}'"
             )
 
     # Verify @container transcript (inline-size > 38rem) padding: 1.25rem 1.45rem
@@ -229,7 +287,9 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
     narrow_page = narrow_context.new_page()
     narrow_page.on("pageerror", lambda err: page_errors.append(str(err)))
     narrow_page.goto(url, wait_until="networkidle")
-    narrow_page.wait_for_selector(".segment-card")
+    narrow_page.wait_for_selector("#chunk-15")
+
+    check_ax_tree_at_top(narrow_context, narrow_page, "mobile 390x844", 1761, failures)
 
     narrow_info = narrow_page.evaluate(
         """() => {
@@ -242,6 +302,7 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
             paddingTop: parseFloat(style.paddingTop),
             paddingRight: parseFloat(style.paddingRight),
             contentVisibility: style.contentVisibility,
+            contain: style.contain,
           };
         }"""
     )
@@ -259,10 +320,17 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
             f"Expected narrow card padding-right ~{expected_inline_narrow:.1f}px (1.05rem - {narrow_comp:.0f}px), "
             f"got {narrow_info['paddingRight']:.2f}px"
         )
-    if narrow_info["contentVisibility"] != "auto":
+    if narrow_info["contentVisibility"] != "visible":
         failures.append(
-            f"Expected narrow card content-visibility 'auto', got '{narrow_info['contentVisibility']}'"
+            f"Expected narrow card content-visibility 'visible', got '{narrow_info['contentVisibility']}'"
         )
+    if narrow_info["contain"] != "layout style":
+        failures.append(
+            f"Expected narrow card contain 'layout style', got '{narrow_info['contain']}'"
+        )
+
+    if screenshots_dir:
+        narrow_page.screenshot(path=str(screenshots_dir / "containment-03-mobile-initial.png"))
 
     narrow_context.close()
 
@@ -376,7 +444,7 @@ def run_benchmark(browser, url: str, runs: int = 5) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify .segment-card CSS content-visibility and benchmark.")
+    parser = argparse.ArgumentParser(description="Verify .segment-card CSS containment, AXTree exposure, and benchmark.")
     parser.add_argument("--benchmark", action="store_true", help="Also run 4x CPU CDP benchmark (5 runs).")
     parser.add_argument("--benchmark-only", action="store_true", help="Run only the 4x CPU CDP benchmark.")
     parser.add_argument("--runs", type=int, default=5, help="Number of benchmark runs (default: 5).")
@@ -407,7 +475,10 @@ def main() -> int:
         return 1
 
     if not args.benchmark_only:
-        print("PASS: .segment-card content-visibility, @container padding, and #chunk-10 scrollIntoView verified.")
+        print(
+            "PASS: .segment-card contain: layout style, AXTree exposure, @container padding, "
+            "and #chunk-10 scrollIntoView verified."
+        )
     return 0
 
 
