@@ -743,6 +743,8 @@ body.is-picking-loop .word {
 /* Inline visual/gesture notes */
 .visual-note {
   display: inline-block;
+  max-inline-size: calc(100% - 0.4rem);
+  overflow-wrap: anywhere;
   font-family: "Inter", system-ui, sans-serif;
   font-size: 0.76rem;
   line-height: 1.45;
@@ -1178,9 +1180,11 @@ body:not(.show-en) .translation-en {
 
 .shortcut-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+  row-gap: 0.35rem;
   padding-block: 0.25rem;
   border-bottom: 1px solid var(--border);
   font-size: 0.85rem;
@@ -1192,14 +1196,20 @@ body:not(.show-en) .translation-en {
 
 .shortcut-row dt {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
+  min-width: 0;
+  max-inline-size: 100%;
   color: var(--text-muted);
   font-weight: 500;
 }
 
 .shortcut-row dd {
   margin: 0;
+  min-width: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
   color: var(--text);
   text-align: right;
 }
