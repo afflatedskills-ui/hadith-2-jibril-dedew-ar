@@ -107,6 +107,34 @@
     targetChunkEnd: null,
   };
 
+  const reducedMotionQuery =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : null;
+  let isReducedMotion = reducedMotionQuery ? reducedMotionQuery.matches : false;
+
+  if (reducedMotionQuery) {
+    const handleReducedMotionChange = (event) => {
+      isReducedMotion = Boolean(event.matches);
+    };
+    if (typeof reducedMotionQuery.addEventListener === "function") {
+      reducedMotionQuery.addEventListener("change", handleReducedMotionChange);
+    } else if (typeof reducedMotionQuery.addListener === "function") {
+      reducedMotionQuery.addListener(handleReducedMotionChange);
+    }
+  }
+
+  function prefersReducedMotion() {
+    if (reducedMotionQuery) {
+      isReducedMotion = Boolean(reducedMotionQuery.matches);
+    }
+    return isReducedMotion;
+  }
+
+  function scrollBehavior() {
+    return prefersReducedMotion() ? "auto" : "smooth";
+  }
+
   function getViewportHeight() {
     const innerH = window.innerHeight;
     const vvH =
@@ -993,11 +1021,11 @@
       activeChunkBadge.textContent = `Chunk ${segIdx + 1} / ${data.segments.length}`;
 
       if (isPinnedElement(stickyControls)) {
-        chunkPillEls[segIdx]?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+        chunkPillEls[segIdx]?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest", inline: "center" });
       }
 
       if (shouldScroll && state.autoScroll) {
-        segmentEls[segIdx].scrollIntoView({ behavior: "smooth", block: "center" });
+        segmentEls[segIdx].scrollIntoView({ behavior: scrollBehavior(), block: "center" });
       }
       if (state.loopChunk && !state.loopRange) {
         updateLoopVisuals();
@@ -1038,7 +1066,7 @@
       nextWord.el.classList.add("is-active");
       activeWordPreview.textContent = getWordText(nextWord);
       if (shouldScrollWord) {
-        nextWord.el.scrollIntoView({ behavior: "smooth", block: "center" });
+        nextWord.el.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
       }
     }
   }
