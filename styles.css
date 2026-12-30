@@ -1250,7 +1250,39 @@ kbd {
   line-height: 1;
 }
 
-/* Unpin chrome and wrap chunk strip on short viewports (e.g. 400% zoom or 200% text resize) */
+/* Dynamically unpin chrome when viewport reading band shrinks below threshold */
+:root.chrome-unpin-top {
+  scroll-padding-top: 0;
+}
+
+:root.chrome-unpin-top .sticky-controls {
+  position: static;
+  box-shadow: none;
+}
+
+:root.chrome-unpin-top .chunk-strip {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+:root.chrome-unpin-bottom {
+  scroll-padding-bottom: 0;
+}
+
+:root.chrome-unpin-bottom body,
+:root.chrome-unpin-bottom body.has-loop-bar,
+:root.chrome-unpin-bottom body.has-player-alert {
+  padding-bottom: 0;
+}
+
+:root.chrome-unpin-bottom .player-dock {
+  position: static;
+  box-shadow: none;
+}
+
+/* Unpin chrome and wrap chunk strip on short viewports before script execution (e.g. 400% zoom or 200% text resize) */
 @media (max-height: 34em) {
   html {
     scroll-padding-top: 0;
@@ -1258,7 +1290,8 @@ kbd {
   }
 
   body,
-  body.has-loop-bar {
+  body.has-loop-bar,
+  body.has-player-alert {
     padding-bottom: 0;
   }
 

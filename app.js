@@ -46,6 +46,9 @@
   const SPEEDS = [0.75, 1, 1.15, 1.25, 1.5];
   const THEMES = ["auto", "light", "dark"];
   const LOOP_TAIL_PAD = 0.12;
+  const MIN_READING_BAND = 160;
+  const CHROME_UNPIN_HYSTERESIS = 24;
+  const REPIN_READING_BAND = MIN_READING_BAND + CHROME_UNPIN_HYSTERESIS;
 
   let data = null;
   let words = []; // Flat sorted array: { idx, segIdx, s, e, el, v, vf }
@@ -63,6 +66,8 @@
   let lastSliderVal = "";
   let lastStickyHeight = "";
   let lastDockHeight = "";
+  let isTopUnpinned = false;
+  let isBottomUnpinned = false;
   let lastLoopWrapAt = 0;
   let pendingSeekHandler = null;
   let pendingSeekTarget = null;
@@ -101,11 +106,46 @@
     targetChunkEnd: null,
   };
 
+  function getViewportHeight() {
+    const innerH = window.innerHeight;
+    const vvH =
+      window.visualViewport &&
+      Number.isFinite(window.visualViewport.height) &&
+      window.visualViewport.height > 0
+        ? window.visualViewport.height
+        : innerH;
+    return Math.min(innerH, vvH);
+  }
+
+  function getPinnedStickyHeight(measuredStickyHeight) {
+    if (!chunkNav || measuredStickyHeight <= 0) return measuredStickyHeight;
+    if (getComputedStyle(chunkNav).flexWrap !== "wrap") return measuredStickyHeight;
+    const firstPill = chunkNav.querySelector(".chunk-pill");
+    if (!firstPill) return measuredStickyHeight;
+    const pillHeight = firstPill.getBoundingClientRect().height;
+    if (!Number.isFinite(pillHeight) || pillHeight <= 0) return measuredStickyHeight;
+    const chunkNavStyle = getComputedStyle(chunkNav);
+    const padBlock =
+      (parseFloat(chunkNavStyle.paddingTop) || 0) +
+      (parseFloat(chunkNavStyle.paddingBottom) || 0);
+    const singleRowChunkHeight = pillHeight + padBlock;
+    const actualChunkHeight = chunkNav.getBoundingClientRect().height;
+    const extraWrappedHeight = Math.max(0, actualChunkHeight - singleRowChunkHeight);
+    return Math.max(0, Math.ceil(measuredStickyHeight - extraWrappedHeight));
+  }
+
   function syncChromeOffsets() {
-    const rootStyle = document.documentElement.style;
+    const root = document.documentElement;
+    const rootStyle = root.style;
+    let stickyHeight = 0;
+    let pinnedStickyHeight = 0;
+    let dockHeight = 0;
+
     if (stickyControls) {
       const h = Math.ceil(stickyControls.getBoundingClientRect().height);
       if (Number.isFinite(h) && h > 0) {
+        stickyHeight = h;
+        pinnedStickyHeight = getPinnedStickyHeight(h);
         const val = `${h}px`;
         if (val !== lastStickyHeight) {
           lastStickyHeight = val;
@@ -116,11 +156,36 @@
     if (playerDock) {
       const h = Math.ceil(playerDock.getBoundingClientRect().height);
       if (Number.isFinite(h) && h > 0) {
+        dockHeight = h;
         const val = `${h}px`;
         if (val !== lastDockHeight) {
           lastDockHeight = val;
           rootStyle.setProperty("--dock-height", val);
         }
+      }
+    }
+
+    const viewportHeight = getViewportHeight();
+    if (Number.isFinite(viewportHeight) && viewportHeight > 0 && (stickyHeight > 0 || dockHeight > 0)) {
+      const dockOnlyBand = viewportHeight - dockHeight;
+      const nextBottomUnpinned = isBottomUnpinned
+        ? dockOnlyBand < REPIN_READING_BAND
+        : dockOnlyBand < MIN_READING_BAND;
+
+      const combinedBand = viewportHeight - pinnedStickyHeight - dockHeight;
+      const nextTopUnpinned = nextBottomUnpinned
+        ? true
+        : isTopUnpinned
+          ? combinedBand < REPIN_READING_BAND
+          : combinedBand < MIN_READING_BAND;
+
+      if (nextTopUnpinned !== isTopUnpinned) {
+        isTopUnpinned = nextTopUnpinned;
+        root.classList.toggle("chrome-unpin-top", isTopUnpinned);
+      }
+      if (nextBottomUnpinned !== isBottomUnpinned) {
+        isBottomUnpinned = nextBottomUnpinned;
+        root.classList.toggle("chrome-unpin-bottom", isBottomUnpinned);
       }
     }
   }
@@ -1588,6 +1653,9 @@
     if (playerDock) chromeResizeObserver.observe(playerDock);
   }
   window.addEventListener("resize", syncChromeOffsets, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncChromeOffsets, { passive: true });
+  }
 
   if (chunkNav) {
     chunkNav.addEventListener("focusin", (e) => {
