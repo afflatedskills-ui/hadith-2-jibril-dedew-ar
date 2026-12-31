@@ -30,6 +30,7 @@
   const toggleTheme = document.getElementById("toggle-theme");
   const btnShortcuts = document.getElementById("btn-shortcuts");
   const shortcutsDialog = document.getElementById("shortcuts-dialog");
+  const shortcutsBody = shortcutsDialog ? shortcutsDialog.querySelector(".shortcuts-body") : null;
   const btnCloseShortcuts = document.getElementById("btn-close-shortcuts");
 
   const loopBar = document.getElementById("loop-bar");
@@ -1393,6 +1394,7 @@
       shortcutsDialog.close();
     } else {
       shortcutsDialog.showModal();
+      if (shortcutsBody) shortcutsBody.scrollTop = 0;
     }
   }
 
