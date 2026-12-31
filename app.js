@@ -1393,6 +1393,8 @@
       shortcutsDialog.close();
     } else {
       shortcutsDialog.showModal();
+      const body = shortcutsDialog.querySelector(".shortcuts-body");
+      if (body) body.scrollTop = 0;
     }
   }
 
