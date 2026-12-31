@@ -8,10 +8,12 @@
 }
 
 .hadith-nav-pill {
+  --control-pad-y: 0.32rem;
+  --control-pad-x: 0.75rem;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.32rem 0.75rem;
+  padding: var(--control-pad-y) var(--control-pad-x);
   border-radius: 999px;
   font-size: 0.8125rem;
   font-weight: 600;
@@ -19,18 +21,17 @@
   border: 1px solid var(--border, var(--border-light));
   background: var(--surface, var(--surface-light));
   color: var(--text-muted, var(--text-muted-light));
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hadith-nav-pill {
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
 }
 
 .hadith-nav-pill:hover {
   border-color: var(--accent, var(--accent-light));
   color: var(--text, var(--text-light));
-}
-
-.hadith-nav-pill[aria-current="page"] {
-  background: var(--accent, var(--accent-light));
-  border-color: var(--accent, var(--accent-light));
-  color: var(--accent-contrast, var(--accent-contrast-light));
 }
 
 .dorar-section {
@@ -80,21 +81,17 @@
 }
 
 .riwayah-tab {
+  --control-pad-y: 0.4rem;
+  --control-pad-x: 0.85rem;
   font-family: "Noto Naskh Arabic", "Inter", system-ui, sans-serif;
   font-size: 0.9rem;
   font-weight: 600;
-  padding: 0.4rem 0.85rem;
+  padding: var(--control-pad-y) var(--control-pad-x);
   border-radius: 999px;
   border: 1px solid var(--border, var(--border-light));
   background: var(--surface-elevated, var(--surface-elevated-light));
   color: var(--text, var(--text-light));
   cursor: pointer;
-}
-
-.riwayah-tab[aria-selected="true"] {
-  background: var(--accent, var(--accent-light));
-  border-color: var(--accent, var(--accent-light));
-  color: var(--accent-contrast, var(--accent-contrast-light));
 }
 
 .riwayah-panel[hidden] {
