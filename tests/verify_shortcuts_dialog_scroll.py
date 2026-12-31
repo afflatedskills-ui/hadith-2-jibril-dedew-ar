@@ -1,25 +1,22 @@
 #!/usr/bin/env python3
 """
-Playwright regression check for WCAG 2.2 SC 2.1.1 (Keyboard) and SC 2.4.7
-(Focus Visible) on #shortcuts-dialog.
+Playwright regression check for keyboard scrolling in #shortcuts-dialog
+(WCAG 2.2 SC 2.1.1 Keyboard and SC 2.4.7 Focus Visible).
 
-Verifies on both `/` and `/hadith-4/` at `320x256` and `1280x800` (200% font
-size) that:
-  - Closed `#shortcuts-dialog` remains hidden (`display: none`).
-  - Opening `#shortcuts-dialog` focuses `#btn-close-shortcuts` and starts
-    `.shortcuts-body` at `scrollTop === 0`.
-  - Pressing `Tab` moves focus to `.shortcuts-body` (`role="region"`,
-    `tabindex="0"`) with a visible, unclipped focus outline (including under
-    `forced-colors: active`).
-  - Pressing `ArrowDown`, `PageDown`, `Space`, `PageUp`, and `ArrowUp` scrolls
-    `.shortcuts-body` cleanly without closing the dialog or starting audio
-    playback, and can reach the bottom of the list.
-  - Closing (`Escape`) and reopening (`?`) resets `.shortcuts-body.scrollTop`
-    to `0`.
+Verifies on both / and /hadith-4/ at 320x256 and 1280x800 (200% font size):
+1. Closed #shortcuts-dialog keeps display: none.
+2. Opening #shortcuts-dialog focuses #btn-close-shortcuts and resets .shortcuts-body scrollTop to 0.
+3. Pressing Tab moves focus to .shortcuts-body (tabindex="0", role="region",
+   aria-label="Keyboard shortcuts list") with a visible, unclipped 3px :focus-visible outline.
+4. ArrowDown, PageDown, Space, PageUp, and ArrowUp scroll .shortcuts-body smoothly to reach
+   all rows without closing the dialog or starting audio playback.
+5. Re-opening resets scrollTop to 0, and existing close triggers (Escape, close button, ?,
+   and backdrop click) continue to work.
+6. Forced-colors mode renders a 3px focus outline on .shortcuts-body:focus-visible.
 
 Usage:
   python3 tests/verify_shortcuts_dialog_scroll.py
-  python3 tests/verify_shortcuts_dialog_scroll.py --screenshots-dir /tmp/shortcuts_scroll_shots
+  python3 tests/verify_shortcuts_dialog_scroll.py --screenshots-dir /tmp/shortcuts-screenshots
 """
 
 import argparse
@@ -42,7 +39,7 @@ PAGES = [
 
 SCENARIOS = [
     {"name": "320x256", "width": 320, "height": 256, "font_size_pct": None},
-    {"name": "1280x800-200pct", "width": 1280, "height": 800, "font_size_pct": 200},
+    {"name": "1280x800_200pct", "width": 1280, "height": 800, "font_size_pct": 200},
 ]
 
 
@@ -71,331 +68,364 @@ def start_static_server(directory: Path):
     return httpd, port
 
 
-def inspect_dialog_state(page) -> dict:
+def wait_for_layout(page):
+    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+
+def get_dialog_state(page) -> dict:
     return page.evaluate(
         """() => {
           const dlg = document.getElementById('shortcuts-dialog');
-          const body = dlg ? dlg.querySelector('.shortcuts-body') : null;
-          const dl = body ? body.querySelector('dl.shortcuts-grid') : null;
           const header = dlg ? dlg.querySelector('.shortcuts-header') : null;
+          const body = dlg ? dlg.querySelector('.shortcuts-body') : null;
+          const grid = body ? body.querySelector('dl.shortcuts-grid') : null;
+          const rows = body ? Array.from(body.querySelectorAll('.shortcut-row')) : [];
           const audio = document.getElementById('audio-el');
           const active = document.activeElement;
           const dlgStyle = dlg ? getComputedStyle(dlg) : null;
           const bodyStyle = body ? getComputedStyle(body) : null;
-          const toObj = (r) => ({
-            top: r.top,
-            bottom: r.bottom,
-            left: r.left,
-            right: r.right,
-            width: r.width,
-            height: r.height,
-          });
+          const toRect = (el) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height };
+          };
+          const lastRow = rows.length ? rows[rows.length - 1] : null;
           return {
-            dialogOpen: Boolean(dlg && dlg.open),
-            dialogDisplay: dlgStyle ? dlgStyle.display : null,
-            dialogRect: dlg ? toObj(dlg.getBoundingClientRect()) : null,
-            headerRect: header ? toObj(header.getBoundingClientRect()) : null,
-            bodyPresent: Boolean(body),
+            open: Boolean(dlg && dlg.open),
+            dlgDisplay: dlgStyle ? dlgStyle.display : null,
+            dlgRect: toRect(dlg),
+            headerRect: toRect(header),
+            bodyRect: toRect(body),
+            lastRowRect: toRect(lastRow),
+            hasGrid: Boolean(grid),
+            rowCount: rows.length,
+            bodyTabIndex: body ? body.getAttribute('tabindex') : null,
             bodyRole: body ? body.getAttribute('role') : null,
             bodyAriaLabel: body ? body.getAttribute('aria-label') : null,
-            bodyTabIndex: body ? body.getAttribute('tabindex') : null,
-            dlInsideBody: Boolean(dl),
-            rowCount: dl ? dl.querySelectorAll('.shortcut-row').length : 0,
-            scrollTop: body ? body.scrollTop : null,
-            scrollHeight: body ? body.scrollHeight : null,
-            clientHeight: body ? body.clientHeight : null,
-            bodyRect: body ? toObj(body.getBoundingClientRect()) : null,
+            scrollTop: body ? body.scrollTop : 0,
+            scrollHeight: body ? body.scrollHeight : 0,
+            clientHeight: body ? body.clientHeight : 0,
+            activeId: active ? active.id : null,
+            activeClass: active ? String(active.className || '') : '',
+            bodyIsFocused: Boolean(body && active === body),
+            bodyFocusVisible: Boolean(body && body.matches(':focus-visible')),
             outlineStyle: bodyStyle ? bodyStyle.outlineStyle : null,
             outlineWidth: bodyStyle ? parseFloat(bodyStyle.outlineWidth) : 0,
             outlineOffset: bodyStyle ? parseFloat(bodyStyle.outlineOffset) : 0,
             outlineColor: bodyStyle ? bodyStyle.outlineColor : null,
-            activeId: active ? active.id : null,
-            activeClass: active ? String(active.className || '') : '',
             audioPaused: audio ? audio.paused : true,
           };
         }"""
     )
 
 
-def wait_for_scroll_settle(page, timeout_ms: int = 1000):
-    page.wait_for_timeout(80)
-    prev = None
-    for _ in range(max(1, timeout_ms // 60)):
-        cur = page.evaluate(
-            "() => { const b = document.querySelector('#shortcuts-dialog .shortcuts-body'); return b ? b.scrollTop : 0; }"
-        )
-        if prev is not None and abs(cur - prev) < 0.5:
-            return cur
-        prev = cur
-        page.wait_for_timeout(60)
-    return prev
-
-
-def check_scenario(
-    browser,
-    base_url: str,
-    page_cfg: dict,
-    scenario: dict,
-    screenshots_dir: Path | None,
-    forced_colors: str = "none",
-):
+def check_page_scenario(browser, base_url: str, page_cfg: dict, scenario: dict, screenshots_dir: Path | None):
     label = f"{page_cfg['name']}@{scenario['name']}"
-    if forced_colors == "active":
-        label += "[forced-colors]"
-
     failures = []
+
     context = browser.new_context(
         viewport={"width": scenario["width"], "height": scenario["height"]},
         reduced_motion="reduce",
-        forced_colors=forced_colors,
     )
     page = context.new_page()
     page.route("**://fonts.googleapis.com/**", lambda route: route.abort())
     page.route("**://fonts.gstatic.com/**", lambda route: route.abort())
 
-    try:
-        page.goto(f"{base_url}{page_cfg['path']}", wait_until="domcontentloaded")
-        page.wait_for_selector("#btn-shortcuts")
-        page.evaluate("() => { const a = document.getElementById('audio-el'); if (a) a.muted = true; }")
+    url = f"{base_url}{page_cfg['path']}"
+    page.goto(url, wait_until="domcontentloaded")
+    page.wait_for_selector("#btn-shortcuts")
+    wait_for_layout(page)
 
-        if scenario["font_size_pct"] is not None:
-            page.evaluate(
-                f"() => {{ document.documentElement.style.fontSize = '{scenario['font_size_pct']}%'; }}"
-            )
-            page.wait_for_timeout(50)
+    if scenario["font_size_pct"] is not None:
+        page.add_style_tag(content=f"html {{ font-size: {scenario['font_size_pct']}% !important; }}")
+        wait_for_layout(page)
 
-        # 1. Verify closed dialog stays hidden
-        initial = inspect_dialog_state(page)
-        if initial["dialogOpen"] or initial["dialogDisplay"] != "none":
-            failures.append(
-                f"[{label}] Closed #shortcuts-dialog must stay hidden: open={initial['dialogOpen']} display={initial['dialogDisplay']!r}"
-            )
+    # 1. Closed dialog must remain hidden (display: none)
+    closed_st = get_dialog_state(page)
+    if closed_st["open"] or closed_st["dlgDisplay"] != "none":
+        failures.append(f"[{label}] closed dialog expected display='none', got open={closed_st['open']} display={closed_st['dlgDisplay']!r}")
 
-        # 2. Open dialog via button click
-        page.click("#btn-shortcuts")
-        page.wait_for_function("() => document.getElementById('shortcuts-dialog')?.open === true")
-        page.wait_for_timeout(50)
+    # 2. Open dialog via #btn-shortcuts
+    page.click("#btn-shortcuts")
+    wait_for_layout(page)
+    open_st = get_dialog_state(page)
 
-        opened = inspect_dialog_state(page)
-        if not opened["bodyPresent"]:
-            failures.append(f"[{label}] Missing .shortcuts-body inside #shortcuts-dialog")
-            return failures, opened
-        if opened["bodyRole"] != "region" or opened["bodyAriaLabel"] != "Keyboard shortcuts list":
-            failures.append(
-                f"[{label}] Unexpected region attributes: role={opened['bodyRole']!r} aria-label={opened['bodyAriaLabel']!r}"
-            )
-        if opened["bodyTabIndex"] != "0":
-            failures.append(f"[{label}] Expected tabindex='0' on .shortcuts-body, got {opened['bodyTabIndex']!r}")
-        if not opened["dlInsideBody"] or opened["rowCount"] != page_cfg["expected_rows"]:
-            failures.append(
-                f"[{label}] Expected <dl class='shortcuts-grid'> with {page_cfg['expected_rows']} rows inside .shortcuts-body, "
-                f"got dlInsideBody={opened['dlInsideBody']} rowCount={opened['rowCount']}"
-            )
-        if opened["activeId"] != "btn-close-shortcuts":
-            failures.append(
-                f"[{label}] Expected initial focus on #btn-close-shortcuts, got id={opened['activeId']!r} class={opened['activeClass']!r}"
-            )
-        if opened["scrollTop"] != 0:
-            failures.append(f"[{label}] Expected initial scrollTop=0, got {opened['scrollTop']}")
-        if opened["scrollHeight"] <= opened["clientHeight"]:
-            failures.append(
-                f"[{label}] Expected .shortcuts-body to overflow vertically in test viewport, "
-                f"got scrollHeight={opened['scrollHeight']} <= clientHeight={opened['clientHeight']}"
-            )
-
-        # 3. Press Tab to move focus from #btn-close-shortcuts to .shortcuts-body
-        page.keyboard.press("Tab")
-        page.wait_for_timeout(50)
-        focused = inspect_dialog_state(page)
-        if "shortcuts-body" not in focused["activeClass"].split():
-            failures.append(
-                f"[{label}] Tab from #btn-close-shortcuts did not focus .shortcuts-body: "
-                f"activeId={focused['activeId']!r} activeClass={focused['activeClass']!r}"
-            )
-
-        # 4. Verify visible, unclipped focus outline on .shortcuts-body
-        if focused["outlineStyle"] == "none" or focused["outlineWidth"] < 2.0:
-            failures.append(
-                f"[{label}] Missing visible focus outline on .shortcuts-body: "
-                f"style={focused['outlineStyle']!r} width={focused['outlineWidth']} color={focused['outlineColor']!r}"
-            )
-
-        pad = focused["outlineWidth"] + max(0.0, focused["outlineOffset"])
-        dr = focused["dialogRect"]
-        br = focused["bodyRect"]
-        if (
-            br["top"] - pad < dr["top"] - 0.5
-            or br["bottom"] + pad > dr["bottom"] + 0.5
-            or br["left"] - pad < dr["left"] - 0.5
-            or br["right"] + pad > dr["right"] + 0.5
-        ):
-            failures.append(
-                f"[{label}] .shortcuts-body focus outline clipped by #shortcuts-dialog: "
-                f"body={br} pad={pad} dialog={dr}"
-            )
-
-        if screenshots_dir is not None and forced_colors == "none":
-            screenshots_dir.mkdir(parents=True, exist_ok=True)
-            shot_focused = screenshots_dir / f"shortcuts_{page_cfg['name']}_{scenario['name']}_focused.png"
-            page.screenshot(path=str(shot_focused), full_page=False)
-
-        if forced_colors == "active":
-            # Forced-colors check only needs focus outline verification
-            return failures, focused
-
-        # 5. ArrowDown scrolls down without closing dialog or starting audio
-        page.keyboard.press("ArrowDown")
-        after_arrow_down = wait_for_scroll_settle(page)
-        st = inspect_dialog_state(page)
-        if not st["dialogOpen"] or not st["audioPaused"]:
-            failures.append(f"[{label}] ArrowDown broke modal/audio state: open={st['dialogOpen']} paused={st['audioPaused']}")
-        if after_arrow_down <= 0:
-            failures.append(f"[{label}] ArrowDown did not scroll .shortcuts-body (scrollTop={after_arrow_down})")
-
-        # 6. PageDown scrolls further down
-        page.keyboard.press("PageDown")
-        after_page_down = wait_for_scroll_settle(page)
-        st = inspect_dialog_state(page)
-        if not st["dialogOpen"] or not st["audioPaused"]:
-            failures.append(f"[{label}] PageDown broke modal/audio state: open={st['dialogOpen']} paused={st['audioPaused']}")
-        if after_page_down <= after_arrow_down:
-            failures.append(
-                f"[{label}] PageDown did not advance scrollTop ({after_page_down} <= {after_arrow_down})"
-            )
-
-        # 7. Space scrolls further down (or stays at bottom) without closing dialog or playing audio
-        max_scroll = st["scrollHeight"] - st["clientHeight"]
-        page.keyboard.press("Space")
-        after_space = wait_for_scroll_settle(page)
-        st = inspect_dialog_state(page)
-        if not st["dialogOpen"]:
-            failures.append(f"[{label}] Space closed #shortcuts-dialog")
-        if not st["audioPaused"]:
-            failures.append(f"[{label}] Space started audio playback while #shortcuts-dialog was open")
-        if after_page_down < max_scroll - 2 and after_space <= after_page_down:
-            failures.append(
-                f"[{label}] Space did not scroll .shortcuts-body ({after_space} <= {after_page_down}, max={max_scroll})"
-            )
-
-        # 8. Reach the very bottom via PageDown
-        for _ in range(12):
-            cur = inspect_dialog_state(page)
-            if cur["scrollTop"] + cur["clientHeight"] >= cur["scrollHeight"] - 2:
-                break
-            page.keyboard.press("PageDown")
-            wait_for_scroll_settle(page)
-
-        at_bottom = inspect_dialog_state(page)
-        if at_bottom["scrollTop"] + at_bottom["clientHeight"] < at_bottom["scrollHeight"] - 2:
-            failures.append(
-                f"[{label}] Could not reach bottom via keyboard: "
-                f"scrollTop={at_bottom['scrollTop']} clientHeight={at_bottom['clientHeight']} scrollHeight={at_bottom['scrollHeight']}"
-            )
-
-        if screenshots_dir is not None:
-            shot_scrolled = screenshots_dir / f"shortcuts_{page_cfg['name']}_{scenario['name']}_scrolled.png"
-            page.screenshot(path=str(shot_scrolled), full_page=False)
-
-        # 9. PageUp and ArrowUp scroll back upward without closing dialog
-        before_up = at_bottom["scrollTop"]
-        page.keyboard.press("PageUp")
-        after_page_up = wait_for_scroll_settle(page)
-        st = inspect_dialog_state(page)
-        if not st["dialogOpen"] or not st["audioPaused"]:
-            failures.append(f"[{label}] PageUp broke modal/audio state: open={st['dialogOpen']} paused={st['audioPaused']}")
-        if after_page_up >= before_up:
-            failures.append(f"[{label}] PageUp did not scroll upward ({after_page_up} >= {before_up})")
-
-        page.keyboard.press("ArrowUp")
-        after_arrow_up = wait_for_scroll_settle(page)
-        st = inspect_dialog_state(page)
-        if not st["dialogOpen"] or not st["audioPaused"]:
-            failures.append(f"[{label}] ArrowUp broke modal/audio state: open={st['dialogOpen']} paused={st['audioPaused']}")
-        if after_page_up > 0 and after_arrow_up >= after_page_up:
-            failures.append(f"[{label}] ArrowUp did not scroll upward ({after_arrow_up} >= {after_page_up})")
-
-        # 10. Close with Escape, reopen with '?', and verify scrollTop resets to 0
-        # Ensure we are scrolled down first
-        if after_arrow_up == 0:
-            page.keyboard.press("ArrowDown")
-            wait_for_scroll_settle(page)
-
-        page.keyboard.press("Escape")
-        page.wait_for_function("() => document.getElementById('shortcuts-dialog')?.open === false")
-        page.keyboard.press("?")
-        page.wait_for_function("() => document.getElementById('shortcuts-dialog')?.open === true")
-        reopened = inspect_dialog_state(page)
-        if reopened["scrollTop"] != 0:
-            failures.append(
-                f"[{label}] Reopening #shortcuts-dialog did not reset scrollTop to 0 (got {reopened['scrollTop']})"
-            )
-
-        summary = {
-            "label": label,
-            "rows": opened["rowCount"],
-            "clientHeight": opened["clientHeight"],
-            "scrollHeight": opened["scrollHeight"],
-            "afterArrowDown": after_arrow_down,
-            "afterPageDown": after_page_down,
-            "afterSpace": after_space,
-            "bottomScrollTop": at_bottom["scrollTop"],
-            "afterPageUp": after_page_up,
-            "afterArrowUp": after_arrow_up,
-            "reopenedScrollTop": reopened["scrollTop"],
-            "outline": f"{focused['outlineWidth']}px {focused['outlineStyle']} {focused['outlineColor']}",
-        }
-        return failures, summary
-    finally:
+    if not open_st["open"]:
+        failures.append(f"[{label}] dialog did not open on #btn-shortcuts click")
         context.close()
+        return {"label": label, "passed": False}, failures
+
+    if open_st["activeId"] != "btn-close-shortcuts":
+        failures.append(f"[{label}] expected initial focus on #btn-close-shortcuts, got id={open_st['activeId']!r} class={open_st['activeClass']!r}")
+
+    if open_st["scrollTop"] != 0:
+        failures.append(f"[{label}] expected initial scrollTop=0, got {open_st['scrollTop']}")
+
+    if not open_st["hasGrid"] or open_st["rowCount"] != page_cfg["expected_rows"]:
+        failures.append(f"[{label}] expected dl.shortcuts-grid with {page_cfg['expected_rows']} rows, got hasGrid={open_st['hasGrid']} rows={open_st['rowCount']}")
+
+    if open_st["bodyTabIndex"] != "0" or open_st["bodyRole"] != "region" or open_st["bodyAriaLabel"] != "Keyboard shortcuts list":
+        failures.append(
+            f"[{label}] unexpected .shortcuts-body attributes: tabindex={open_st['bodyTabIndex']!r} role={open_st['bodyRole']!r} aria-label={open_st['bodyAriaLabel']!r}"
+        )
+
+    if open_st["scrollHeight"] <= open_st["clientHeight"]:
+        failures.append(f"[{label}] expected .shortcuts-body to overflow (scrollHeight={open_st['scrollHeight']} <= clientHeight={open_st['clientHeight']})")
+
+    # 3. Tab from #btn-close-shortcuts to .shortcuts-body
+    page.keyboard.press("Tab")
+    wait_for_layout(page)
+    focused_st = get_dialog_state(page)
+
+    if not focused_st["bodyIsFocused"]:
+        failures.append(f"[{label}] Tab did not move focus to .shortcuts-body (activeId={focused_st['activeId']!r} activeClass={focused_st['activeClass']!r})")
+
+    if not focused_st["bodyFocusVisible"]:
+        failures.append(f"[{label}] .shortcuts-body does not match :focus-visible after Tab")
+
+    if focused_st["outlineStyle"] in (None, "none") or focused_st["outlineWidth"] < 3.0:
+        failures.append(
+            f"[{label}] expected >=3px visible focus outline on .shortcuts-body, got style={focused_st['outlineStyle']!r} width={focused_st['outlineWidth']}"
+        )
+
+    # Verify focus outline is not clipped by #shortcuts-dialog (which has overflow: hidden)
+    outset = max(0.0, focused_st["outlineWidth"] + focused_st["outlineOffset"])
+    dlg_r = focused_st["dlgRect"]
+    body_r = focused_st["bodyRect"]
+    if (
+        body_r["left"] - outset < dlg_r["left"] - 0.5
+        or body_r["right"] + outset > dlg_r["right"] + 0.5
+        or body_r["top"] - outset < dlg_r["top"] - 0.5
+        or body_r["bottom"] + outset > dlg_r["bottom"] + 0.5
+    ):
+        failures.append(
+            f"[{label}] .shortcuts-body focus outline (outset={outset}px) clips outside #shortcuts-dialog: "
+            f"body={body_r} dlg={dlg_r}"
+        )
+
+    if screenshots_dir is not None:
+        screenshots_dir.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(screenshots_dir / f"shortcuts_{page_cfg['name']}_{scenario['name']}_focused.png"))
+
+    # 4. Scroll with ArrowDown, PageDown, Space, then reach bottom, then PageUp and ArrowUp
+    scroll_positions = {"initial": focused_st["scrollTop"]}
+
+    page.keyboard.press("ArrowDown")
+    wait_for_layout(page)
+    st_down = get_dialog_state(page)
+    scroll_positions["ArrowDown"] = st_down["scrollTop"]
+    if st_down["scrollTop"] <= focused_st["scrollTop"]:
+        failures.append(f"[{label}] ArrowDown did not scroll .shortcuts-body (scrollTop={st_down['scrollTop']})")
+    if not st_down["open"] or not st_down["audioPaused"]:
+        failures.append(f"[{label}] ArrowDown side effect: open={st_down['open']} audioPaused={st_down['audioPaused']}")
+
+    page.keyboard.press("PageDown")
+    wait_for_layout(page)
+    st_pgdn = get_dialog_state(page)
+    scroll_positions["PageDown"] = st_pgdn["scrollTop"]
+    if st_pgdn["scrollTop"] <= st_down["scrollTop"]:
+        failures.append(f"[{label}] PageDown did not advance scrollTop ({st_down['scrollTop']} -> {st_pgdn['scrollTop']})")
+    if not st_pgdn["open"] or not st_pgdn["audioPaused"]:
+        failures.append(f"[{label}] PageDown side effect: open={st_pgdn['open']} audioPaused={st_pgdn['audioPaused']}")
+
+    # Reset to top briefly so Space is guaranteed to have room to scroll down
+    page.evaluate("() => { document.querySelector('#shortcuts-dialog .shortcuts-body').scrollTop = 0; }")
+    wait_for_layout(page)
+    page.keyboard.press("Space")
+    wait_for_layout(page)
+    st_space = get_dialog_state(page)
+    scroll_positions["Space"] = st_space["scrollTop"]
+    if st_space["scrollTop"] <= 0:
+        failures.append(f"[{label}] Space did not scroll .shortcuts-body (scrollTop={st_space['scrollTop']})")
+    if not st_space["open"] or not st_space["audioPaused"]:
+        failures.append(f"[{label}] Space closed dialog or started audio: open={st_space['open']} audioPaused={st_space['audioPaused']}")
+
+    # Scroll all the way to the bottom with PageDown to confirm last row is reachable
+    st_bottom = st_space
+    for _ in range(15):
+        if st_bottom["scrollTop"] + st_bottom["clientHeight"] >= st_bottom["scrollHeight"] - 2:
+            break
+        page.keyboard.press("PageDown")
+        wait_for_layout(page)
+        st_bottom = get_dialog_state(page)
+    scroll_positions["bottom"] = st_bottom["scrollTop"]
+
+    if st_bottom["scrollTop"] + st_bottom["clientHeight"] < st_bottom["scrollHeight"] - 2:
+        failures.append(
+            f"[{label}] could not scroll to bottom: scrollTop={st_bottom['scrollTop']} clientHeight={st_bottom['clientHeight']} scrollHeight={st_bottom['scrollHeight']}"
+        )
+    if st_bottom["lastRowRect"]["bottom"] > st_bottom["bodyRect"]["bottom"] + 2:
+        failures.append(
+            f"[{label}] last shortcut row not visible after scrolling to bottom: lastRow.bottom={st_bottom['lastRowRect']['bottom']} > body.bottom={st_bottom['bodyRect']['bottom']}"
+        )
+
+    if screenshots_dir is not None and page_cfg["name"] == "root":
+        page.wait_for_timeout(250)
+        wait_for_layout(page)
+        page.screenshot(path=str(screenshots_dir / f"shortcuts_{page_cfg['name']}_{scenario['name']}_scrolled_bottom.png"))
+
+    # Scroll back up with PageUp and ArrowUp
+    page.keyboard.press("PageUp")
+    wait_for_layout(page)
+    st_pgup = get_dialog_state(page)
+    scroll_positions["PageUp"] = st_pgup["scrollTop"]
+    if st_pgup["scrollTop"] >= st_bottom["scrollTop"]:
+        failures.append(f"[{label}] PageUp did not scroll up ({st_bottom['scrollTop']} -> {st_pgup['scrollTop']})")
+    if not st_pgup["open"] or not st_pgup["audioPaused"]:
+        failures.append(f"[{label}] PageUp side effect: open={st_pgup['open']} audioPaused={st_pgup['audioPaused']}")
+
+    # Ensure there's room for ArrowUp (if PageUp already hit 0, scroll down slightly first)
+    if st_pgup["scrollTop"] == 0:
+        page.keyboard.press("ArrowDown")
+        wait_for_layout(page)
+        st_pgup = get_dialog_state(page)
+
+    page.keyboard.press("ArrowUp")
+    wait_for_layout(page)
+    st_up = get_dialog_state(page)
+    scroll_positions["ArrowUp"] = st_up["scrollTop"]
+    if st_up["scrollTop"] >= st_pgup["scrollTop"]:
+        failures.append(f"[{label}] ArrowUp did not scroll up ({st_pgup['scrollTop']} -> {st_up['scrollTop']})")
+    if not st_up["open"] or not st_up["audioPaused"]:
+        failures.append(f"[{label}] ArrowUp side effect: open={st_up['open']} audioPaused={st_up['audioPaused']}")
+
+    # Single-key playback shortcut 'k' must remain suppressed while dialog is open
+    page.keyboard.press("k")
+    wait_for_layout(page)
+    st_k = get_dialog_state(page)
+    if not st_k["open"] or not st_k["audioPaused"]:
+        failures.append(f"[{label}] 'k' shortcut not suppressed while dialog open: open={st_k['open']} audioPaused={st_k['audioPaused']}")
+
+    # 5. Scroll down, close via Escape, re-open via '?' and verify scrollTop resets to 0
+    page.keyboard.press("PageDown")
+    wait_for_layout(page)
+    page.keyboard.press("Escape")
+    wait_for_layout(page)
+    st_esc = get_dialog_state(page)
+    if st_esc["open"]:
+        failures.append(f"[{label}] Escape did not close #shortcuts-dialog")
+
+    page.keyboard.press("?")
+    wait_for_layout(page)
+    st_reopen = get_dialog_state(page)
+    if not st_reopen["open"]:
+        failures.append(f"[{label}] '?' did not re-open #shortcuts-dialog")
+    elif st_reopen["scrollTop"] != 0:
+        failures.append(f"[{label}] re-opening #shortcuts-dialog did not reset scrollTop to 0 (got {st_reopen['scrollTop']})")
+
+    # Close via '?'
+    page.keyboard.press("?")
+    wait_for_layout(page)
+    if get_dialog_state(page)["open"]:
+        failures.append(f"[{label}] '?' did not toggle #shortcuts-dialog closed")
+
+    # Open via #btn-shortcuts, close via #btn-close-shortcuts
+    page.click("#btn-shortcuts")
+    wait_for_layout(page)
+    page.click("#btn-close-shortcuts")
+    wait_for_layout(page)
+    if get_dialog_state(page)["open"]:
+        failures.append(f"[{label}] #btn-close-shortcuts did not close #shortcuts-dialog")
+
+    # Open via #btn-shortcuts, close via backdrop click
+    page.click("#btn-shortcuts")
+    wait_for_layout(page)
+    page.mouse.click(2, 2)
+    wait_for_layout(page)
+    if get_dialog_state(page)["open"]:
+        failures.append(f"[{label}] backdrop click did not close #shortcuts-dialog")
+
+    context.close()
+    summary = {
+        "label": label,
+        "scrollHeight": open_st["scrollHeight"],
+        "clientHeight": open_st["clientHeight"],
+        "outlineWidth": focused_st["outlineWidth"],
+        "scrollPositions": scroll_positions,
+        "passed": len(failures) == 0,
+    }
+    return summary, failures
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Verify keyboard scrolling inside #shortcuts-dialog.")
-    parser.add_argument("--screenshots-dir", type=Path, default=None, help="Directory to save verification screenshots.")
-    args = parser.parse_args()
+def check_forced_colors(browser, base_url: str):
+    failures = []
+    context = browser.new_context(
+        viewport={"width": 320, "height": 256},
+        reduced_motion="reduce",
+        forced_colors="active",
+    )
+    page = context.new_page()
+    page.route("**://fonts.googleapis.com/**", lambda route: route.abort())
+    page.route("**://fonts.gstatic.com/**", lambda route: route.abort())
 
+    page.goto(f"{base_url}/index.html", wait_until="domcontentloaded")
+    page.wait_for_selector("#btn-shortcuts")
+    page.click("#btn-shortcuts")
+    wait_for_layout(page)
+    page.keyboard.press("Tab")
+    wait_for_layout(page)
+
+    st = get_dialog_state(page)
+    if not st["bodyIsFocused"] or not st["bodyFocusVisible"]:
+        failures.append("[forced-colors] .shortcuts-body did not receive :focus-visible on Tab")
+    if st["outlineStyle"] in (None, "none") or st["outlineWidth"] < 3.0:
+        failures.append(
+            f"[forced-colors] expected >=3px outline on .shortcuts-body:focus-visible, got style={st['outlineStyle']!r} width={st['outlineWidth']}"
+        )
+
+    context.close()
+    return {
+        "label": "root@forced-colors",
+        "outlineStyle": st["outlineStyle"],
+        "outlineWidth": st["outlineWidth"],
+        "outlineColor": st["outlineColor"],
+        "passed": len(failures) == 0,
+    }, failures
+
+
+def run_suite(screenshots_dir: Path | None = None) -> int:
     httpd, port = start_static_server(REPO_ROOT)
     base_url = f"http://127.0.0.1:{port}"
+    all_summaries = []
     all_failures = []
-    summaries = []
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            try:
-                for page_cfg in PAGES:
-                    for scenario in SCENARIOS:
-                        fails, summary = check_scenario(
-                            browser, base_url, page_cfg, scenario, args.screenshots_dir
-                        )
-                        all_failures.extend(fails)
-                        summaries.append(summary)
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+            )
+            for page_cfg in PAGES:
+                for scenario in SCENARIOS:
+                    summary, failures = check_page_scenario(browser, base_url, page_cfg, scenario, screenshots_dir)
+                    all_summaries.append(summary)
+                    all_failures.extend(failures)
 
-                # Also verify forced-colors focus outline on root 320x256
-                fc_fails, fc_summary = check_scenario(
-                    browser,
-                    base_url,
-                    PAGES[0],
-                    SCENARIOS[0],
-                    screenshots_dir=None,
-                    forced_colors="active",
-                )
-                all_failures.extend(fc_fails)
-                summaries.append(
-                    {
-                        "label": "root@320x256[forced-colors]",
-                        "outline": f"{fc_summary['outlineWidth']}px {fc_summary['outlineStyle']} {fc_summary['outlineColor']}",
-                    }
-                )
-            finally:
-                browser.close()
+            fc_summary, fc_failures = check_forced_colors(browser, base_url)
+            all_summaries.append(fc_summary)
+            all_failures.extend(fc_failures)
+            browser.close()
     finally:
         httpd.shutdown()
+        httpd.server_close()
 
-    print(json.dumps({"summaries": summaries, "failures": all_failures}, indent=2))
+    print("SHORTCUTS_DIALOG_SCROLL_SUMMARY=" + json.dumps(all_summaries, indent=2))
     if all_failures:
-        sys.exit(1)
-    print("PASS: #shortcuts-dialog keyboard scrolling and focus visibility verified.")
+        print("SHORTCUTS_DIALOG_SCROLL_FAILURES:")
+        for f in all_failures:
+            print("  -", f)
+        return 1
+
+    print("ALL_SHORTCUTS_DIALOG_SCROLL_CHECKS_PASSED")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--screenshots-dir", type=str, default=None)
+    args = parser.parse_args()
+    screenshots_dir = Path(args.screenshots_dir) if args.screenshots_dir else None
+    sys.exit(run_suite(screenshots_dir=screenshots_dir))
 
 
 if __name__ == "__main__":
