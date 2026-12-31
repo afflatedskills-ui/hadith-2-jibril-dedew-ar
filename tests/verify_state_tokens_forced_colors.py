@@ -430,6 +430,8 @@ def check_forced_colors_mode(page, color_scheme: str, screenshots_dir: Path | No
           document.getElementById('toggle-loop-range')?.setAttribute('aria-pressed', 'true');
           const firstLoop = document.querySelector('.segment-card .segment-loop-btn');
           if (firstLoop) firstLoop.setAttribute('aria-pressed', 'true');
+          const activePlay = document.querySelector('.segment-card.is-active .segment-play-btn');
+          if (activePlay) activePlay.setAttribute('aria-pressed', 'false');
           window.scrollTo(0, 0);
         }"""
     )
@@ -466,23 +468,47 @@ def check_forced_colors_mode(page, color_scheme: str, screenshots_dir: Path | No
               borderInlineStartWidth: s.borderInlineStartWidth,
               borderInlineStartColor: s.borderInlineStartColor,
               forcedColorAdjust: s.forcedColorAdjust,
+              boxShadow: s.boxShadow,
               outlineColor: s.outlineColor,
               outlineWidth: s.outlineWidth,
+              outlineOffset: s.outlineOffset,
               matchesFocusVisible: el.matches(':focus-visible'),
             };
           };
 
+          const activePlayBtn = document.querySelector('.segment-card.is-active .segment-play-btn');
+          const prevPressed = activePlayBtn.getAttribute('aria-pressed');
+          activePlayBtn.setAttribute('aria-pressed', 'false');
+          void activePlayBtn.offsetWidth;
+          const segmentPlayActive = read(activePlayBtn);
+
+          activePlayBtn.setAttribute('aria-pressed', 'true');
+          void activePlayBtn.offsetWidth;
+          const segmentPlayActivePlaying = read(activePlayBtn);
+
+          const focusedEl = read(document.getElementById('toggle-notes'));
+
+          activePlayBtn.focus({ preventScroll: true });
+          void activePlayBtn.offsetWidth;
+          const segmentPlayActivePlayingFocused = read(activePlayBtn);
+
+          // Restore focus to #toggle-notes for consistent screenshot framing while keeping playing state visible
+          document.getElementById('toggle-notes')?.focus({ preventScroll: true });
+
           return {
             matchesMedia: window.matchMedia('(forced-colors: active)').matches,
             expected,
+            prevPressed,
             chipPressed: read(document.getElementById('toggle-autoscroll')),
             loopBtnPressed: read(document.querySelector('.segment-card .segment-loop-btn')),
             dockBtnPressed: read(document.getElementById('toggle-loop-range')),
             chunkPillActive: read(document.querySelector('.chunk-pill.is-active')),
-            segmentPlayActive: read(document.querySelector('.segment-card.is-active .segment-play-btn')),
+            segmentPlayActive,
+            segmentPlayActivePlaying,
+            segmentPlayActivePlayingFocused,
             segmentCardActive: read(document.querySelector('.segment-card.is-active')),
             playBtn: read(document.querySelector('.play-btn')),
-            focusedEl: read(document.getElementById('toggle-notes')),
+            focusedEl,
           };
         }"""
     )
@@ -491,11 +517,22 @@ def check_forced_colors_mode(page, color_scheme: str, screenshots_dir: Path | No
         failures.append(f"[forced-colors:{color_scheme}] (forced-colors: active) did not match")
 
     exp = fc["expected"]
-    for key in ("chipPressed", "loopBtnPressed", "dockBtnPressed", "chunkPillActive", "segmentPlayActive"):
+    for key in (
+        "chipPressed",
+        "loopBtnPressed",
+        "dockBtnPressed",
+        "chunkPillActive",
+        "segmentPlayActive",
+        "segmentPlayActivePlaying",
+    ):
         item = fc[key]
         if item["bg"] != exp["highlight"]:
             failures.append(
                 f"[forced-colors:{color_scheme}] {key} bg {item['bg']} != Highlight ({exp['highlight']})"
+            )
+        if item["borderTopColor"] != exp["highlight"]:
+            failures.append(
+                f"[forced-colors:{color_scheme}] {key} borderTopColor {item['borderTopColor']} != Highlight ({exp['highlight']})"
             )
         if item["fg"] != exp["highlightText"]:
             failures.append(
@@ -505,6 +542,26 @@ def check_forced_colors_mode(page, color_scheme: str, screenshots_dir: Path | No
             failures.append(
                 f"[forced-colors:{color_scheme}] {key} expected forced-color-adjust: none, got {item['forcedColorAdjust']}"
             )
+        if item["boxShadow"] != "none":
+            failures.append(
+                f"[forced-colors:{color_scheme}] {key} expected box-shadow: none, got {item['boxShadow']}"
+            )
+
+    playing_btn = fc["segmentPlayActivePlaying"]
+    if playing_btn["borderTopWidth"] != "2px":
+        failures.append(
+            f"[forced-colors:{color_scheme}] segmentPlayActivePlaying expected 2px borderTopWidth, got {playing_btn['borderTopWidth']}"
+        )
+
+    playing_focused = fc["segmentPlayActivePlayingFocused"]
+    if playing_focused["matchesFocusVisible"] and (
+        playing_focused["outlineWidth"] != "3px"
+        or playing_focused["outlineColor"] != exp["highlight"]
+        or playing_focused["outlineOffset"] != "2px"
+    ):
+        failures.append(
+            f"[forced-colors:{color_scheme}] segmentPlayActivePlaying:focus-visible expected 3px Highlight outline (offset 2px), got {playing_focused}"
+        )
 
     card = fc["segmentCardActive"]
     if card["borderInlineStartWidth"] != "4px" or card["borderInlineStartColor"] != exp["highlight"]:
@@ -535,6 +592,17 @@ def check_forced_colors_mode(page, color_scheme: str, screenshots_dir: Path | No
             path=str(screenshots_dir / f"state_tokens_forced_colors_{color_scheme}.png"),
             full_page=False,
         )
+
+    # Restore active play button pressed state
+    page.evaluate(
+        """(prev) => {
+          const activePlay = document.querySelector('.segment-card.is-active .segment-play-btn');
+          if (!activePlay) return;
+          if (prev === null) activePlay.removeAttribute('aria-pressed');
+          else activePlay.setAttribute('aria-pressed', prev);
+        }""",
+        fc["prevPressed"],
+    )
 
     return {"colorScheme": color_scheme, "expected": exp}, failures
 

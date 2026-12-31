@@ -1356,7 +1356,8 @@ kbd {
   .dock-action-btn[aria-pressed="true"],
   .chunk-pill.is-active,
   .segment-card.is-active .segment-play-btn,
-  .segment-play-btn[aria-pressed="true"] {
+  .segment-play-btn[aria-pressed="true"],
+  .segment-card.is-active .segment-play-btn[aria-pressed="true"] {
     forced-color-adjust: none;
     background: Highlight;
     border-color: Highlight;
