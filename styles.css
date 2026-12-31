@@ -753,7 +753,7 @@ body.is-picking-loop .word {
   font-size: 0.86rem;
 }
 
-body:not(.show-notes) .visual-note {
+.segment-card:not(.show-notes) .visual-note {
   display: none;
 }
 
