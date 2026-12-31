@@ -1637,6 +1637,9 @@
     const activeEl = document.activeElement;
     const tag = activeEl?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const inTablist = Boolean(
+      activeEl?.matches?.('[role="tab"]') || activeEl?.closest?.('[role="tablist"]')
+    );
 
     if (e.key === "Escape") {
       if (shortcutsDialog.open) {
@@ -1661,11 +1664,11 @@
       e.preventDefault();
       togglePlay();
     } else if (e.key === "ArrowLeft") {
-      if (shouldAllowHorizontalArrowScroll(activeEl)) return;
+      if (inTablist || shouldAllowHorizontalArrowScroll(activeEl)) return;
       e.preventDefault();
       seekRelative(-5);
     } else if (e.key === "ArrowRight") {
-      if (shouldAllowHorizontalArrowScroll(activeEl)) return;
+      if (inTablist || shouldAllowHorizontalArrowScroll(activeEl)) return;
       e.preventDefault();
       seekRelative(5);
     } else if (key === "j") {
