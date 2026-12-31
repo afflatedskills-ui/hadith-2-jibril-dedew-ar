@@ -1614,10 +1614,30 @@
     if (e.target === shortcutsDialog) shortcutsDialog.close();
   });
 
+  function shouldAllowHorizontalArrowScroll(el) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    let cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const style = getComputedStyle(cur);
+      const isScrollableX = style.overflowX === "auto" || style.overflowX === "scroll";
+      if (isScrollableX && cur.scrollWidth > cur.clientWidth) return true;
+      if (
+        cur === el &&
+        cur.getAttribute("tabindex") === "0" &&
+        (isScrollableX || cur.getAttribute("role") === "region")
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
   // Standard YouTube & media player keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const tag = document.activeElement?.tagName;
+    const activeEl = document.activeElement;
+    const tag = activeEl?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
     if (e.key === "Escape") {
@@ -1643,9 +1663,11 @@
       e.preventDefault();
       togglePlay();
     } else if (e.key === "ArrowLeft") {
+      if (shouldAllowHorizontalArrowScroll(activeEl)) return;
       e.preventDefault();
       seekRelative(-5);
     } else if (e.key === "ArrowRight") {
+      if (shouldAllowHorizontalArrowScroll(activeEl)) return;
       e.preventDefault();
       seekRelative(5);
     } else if (key === "j") {
