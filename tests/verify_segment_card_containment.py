@@ -7,7 +7,7 @@ Verifies:
 1. `.segment-card` computes `content-visibility: visible` and
    `contain: layout style` (without paint containment or intrinsic-size skipping).
 2. CDP `Accessibility.getFullAXTree` at `scrollY=0` exposes all 16 populated
-   `<article>` nodes (0 empty articles), 73 buttons, 18 links, and full
+   `<article>` nodes (0 empty articles), 73 buttons, 19 links, and full
    `StaticText` counts on both desktop (1280x800) and mobile (390x844).
 3. `@container transcript (inline-size > 38rem)` padding (`1.25rem 1.45rem`)
    stays intact at 1280x800 and falls back to `1rem 1.05rem` at 390x844.
@@ -114,9 +114,9 @@ def check_ax_tree_at_top(
         failures.append(
             f"[{viewport_label}] Expected 73 button nodes in AXTree at scrollY=0, got {len(buttons)}"
         )
-    if len(links) != 18:
+    if len(links) != 19:
         failures.append(
-            f"[{viewport_label}] Expected 18 link nodes in AXTree at scrollY=0, got {len(links)}"
+            f"[{viewport_label}] Expected 19 link nodes in AXTree at scrollY=0, got {len(links)}"
         )
     if len(static_texts) != expected_static_text:
         failures.append(
@@ -139,7 +139,7 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
     page.goto(url, wait_until="networkidle")
     page.wait_for_selector("#chunk-15")
 
-    check_ax_tree_at_top(context, page, "desktop 1280x800", 1763, failures)
+    check_ax_tree_at_top(context, page, "desktop 1280x800", 1764, failures)
 
     desktop_info = page.evaluate(
         """() => {
@@ -289,7 +289,7 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
     narrow_page.goto(url, wait_until="networkidle")
     narrow_page.wait_for_selector("#chunk-15")
 
-    check_ax_tree_at_top(narrow_context, narrow_page, "mobile 390x844", 1761, failures)
+    check_ax_tree_at_top(narrow_context, narrow_page, "mobile 390x844", 1762, failures)
 
     narrow_info = narrow_page.evaluate(
         """() => {
@@ -334,6 +334,139 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
 
     narrow_context.close()
 
+    # --- 5. Theme-switch transition suppression under reduced_motion="no-preference" ---
+    theme_context = browser.new_context(
+        viewport={"width": 1280, "height": 800},
+        reduced_motion="no-preference",
+    )
+    theme_page = theme_context.new_page()
+    theme_page.on("pageerror", lambda err: page_errors.append(str(err)))
+    theme_page.goto(url, wait_until="networkidle")
+    theme_page.wait_for_selector("#chunk-15")
+
+    initial_theme_state = theme_page.evaluate(
+        """() => ({
+          hasSwitchingClass: document.documentElement.classList.contains('theme-switching'),
+          wordTransition: getComputedStyle(document.querySelector('.word')).transitionDuration,
+          chipTransition: getComputedStyle(document.querySelector('.chip')).transitionDuration,
+        })"""
+    )
+    if initial_theme_state["hasSwitchingClass"]:
+        failures.append("Expected :root not to have .theme-switching on initial load")
+    if initial_theme_state["wordTransition"] != "0.08s, 0.08s":
+        failures.append(
+            f"Expected initial .word transitionDuration '0.08s, 0.08s', got {initial_theme_state['wordTransition']!r}"
+        )
+    if initial_theme_state["chipTransition"] != "0.14s, 0.14s, 0.14s":
+        failures.append(
+            f"Expected initial .chip transitionDuration '0.14s, 0.14s, 0.14s', got {initial_theme_state['chipTransition']!r}"
+        )
+
+    # Auto -> Light
+    theme_page.click("#toggle-theme")
+    theme_page.wait_for_function(
+        "() => document.documentElement.getAttribute('data-theme') === 'light' && !document.documentElement.classList.contains('theme-switching')",
+        timeout=5000,
+    )
+
+    for switch_label, expected_attr in (("Light -> Dark", "dark"), ("Dark -> Auto", None)):
+        switch_info = theme_page.evaluate(
+            """() => new Promise((resolve) => {
+              const btn = document.getElementById('toggle-theme');
+              btn.click();
+              const hasClassSync = document.documentElement.classList.contains('theme-switching');
+              const themeAttrSync = document.documentElement.getAttribute('data-theme');
+              requestAnimationFrame(() => {
+                const animsDuringRaf1 = document.getAnimations().length;
+                requestAnimationFrame(() => {
+                  requestAnimationFrame(() => {
+                    resolve({
+                      hasClassSync,
+                      themeAttrSync,
+                      animsDuringRaf1,
+                      animsAfter: document.getAnimations().length,
+                      hasClassAfter: document.documentElement.classList.contains('theme-switching'),
+                      wordTransitionAfter: getComputedStyle(document.querySelector('.word')).transitionDuration,
+                      chipTransitionAfter: getComputedStyle(document.querySelector('.chip')).transitionDuration,
+                    });
+                  });
+                });
+              });
+            })"""
+        )
+        if not switch_info["hasClassSync"]:
+            failures.append(f"[{switch_label}] Expected .theme-switching on :root synchronously on click")
+        if switch_info["themeAttrSync"] != expected_attr:
+            failures.append(
+                f"[{switch_label}] Expected data-theme={expected_attr!r}, got {switch_info['themeAttrSync']!r}"
+            )
+        if switch_info["animsDuringRaf1"] != 0:
+            failures.append(
+                f"[{switch_label}] Expected 0 active animations during theme switch, got {switch_info['animsDuringRaf1']}"
+            )
+        if switch_info["animsAfter"] != 0:
+            failures.append(
+                f"[{switch_label}] Expected 0 active animations after theme switch, got {switch_info['animsAfter']}"
+            )
+        if switch_info["hasClassAfter"]:
+            failures.append(f"[{switch_label}] Expected .theme-switching to be removed after switch")
+        if switch_info["wordTransitionAfter"] != "0.08s, 0.08s":
+            failures.append(
+                f"[{switch_label}] Expected .word transitionDuration restored to '0.08s, 0.08s', "
+                f"got {switch_info['wordTransitionAfter']!r}"
+            )
+        if switch_info["chipTransitionAfter"] != "0.14s, 0.14s, 0.14s":
+            failures.append(
+                f"[{switch_label}] Expected .chip transitionDuration restored to '0.14s, 0.14s, 0.14s', "
+                f"got {switch_info['chipTransitionAfter']!r}"
+            )
+        if screenshots_dir and expected_attr == "dark":
+            theme_page.screenshot(path=str(screenshots_dir / "containment-04-desktop-dark.png"))
+
+    # Rapid double-click within one frame (Auto -> Light -> Dark)
+    rapid_info = theme_page.evaluate(
+        """() => new Promise((resolve) => {
+          const btn = document.getElementById('toggle-theme');
+          btn.click();
+          btn.click();
+          const hasClassSync = document.documentElement.classList.contains('theme-switching');
+          const themeAttrSync = document.documentElement.getAttribute('data-theme');
+          requestAnimationFrame(() => {
+            const animsDuringRaf1 = document.getAnimations().length;
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => {
+                resolve({
+                  hasClassSync,
+                  themeAttrSync,
+                  animsDuringRaf1,
+                  hasClassAfter: document.documentElement.classList.contains('theme-switching'),
+                  wordTransitionAfter: getComputedStyle(document.querySelector('.word')).transitionDuration,
+                  chipTransitionAfter: getComputedStyle(document.querySelector('.chip')).transitionDuration,
+                });
+              });
+            });
+          });
+        })"""
+    )
+    if not rapid_info["hasClassSync"] or rapid_info["themeAttrSync"] != "dark":
+        failures.append(f"[Rapid double-click] Unexpected sync state: {rapid_info}")
+    if rapid_info["animsDuringRaf1"] != 0:
+        failures.append(
+            f"[Rapid double-click] Expected 0 active animations during rapid theme switch, got {rapid_info['animsDuringRaf1']}"
+        )
+    if rapid_info["hasClassAfter"]:
+        failures.append("[Rapid double-click] Expected .theme-switching to be removed after rapid switch")
+    if rapid_info["wordTransitionAfter"] != "0.08s, 0.08s":
+        failures.append(
+            f"[Rapid double-click] Expected .word transitionDuration restored, got {rapid_info['wordTransitionAfter']!r}"
+        )
+    if rapid_info["chipTransitionAfter"] != "0.14s, 0.14s, 0.14s":
+        failures.append(
+            f"[Rapid double-click] Expected .chip transitionDuration restored, got {rapid_info['chipTransitionAfter']!r}"
+        )
+
+    theme_context.close()
+
     for err in page_errors:
         failures.append(f"Uncaught pageerror: {err}")
 
@@ -343,7 +476,8 @@ def run_regression_checks(browser, url: str, screenshots_dir: Path | None) -> li
 def run_benchmark(browser, url: str, runs: int = 5) -> dict:
     metrics: dict[str, list[float]] = {
         "initial_paint_ms": [],
-        "toggle_theme_ms": [],
+        "toggle_theme_light_to_dark_ms": [],
+        "toggle_theme_dark_to_auto_ms": [],
         "toggle_vowels_ms": [],
         "toggle_notes_ms": [],
         "toggle_loop_ms": [],
@@ -352,7 +486,7 @@ def run_benchmark(browser, url: str, runs: int = 5) -> dict:
     for _ in range(runs):
         context = browser.new_context(
             viewport={"width": 1280, "height": 800},
-            reduced_motion="reduce",
+            reduced_motion="no-preference",
         )
         page = context.new_page()
         cdp = context.new_cdp_session(page)
@@ -370,9 +504,15 @@ def run_benchmark(browser, url: str, runs: int = 5) -> dict:
         )
         metrics["initial_paint_ms"].append(initial_ms)
 
-        # Pre-warm lazy JSON payloads once so toggle measurements isolate style/layout/paint work
-        # Measure theme toggle (light -> dark)
-        theme_ms = page.evaluate(
+        # Advance Auto -> Light and settle before measuring real color-scheme switches
+        page.click("#toggle-theme")
+        page.wait_for_function(
+            "() => document.documentElement.getAttribute('data-theme') === 'light' && !document.documentElement.classList.contains('theme-switching')",
+            timeout=10000,
+        )
+
+        # Measure theme toggle (Light -> Dark) under normal motion
+        light_to_dark_ms = page.evaluate(
             """() => new Promise((resolve) => {
               const btn = document.getElementById('toggle-theme');
               const t0 = performance.now();
@@ -382,7 +522,25 @@ def run_benchmark(browser, url: str, runs: int = 5) -> dict:
               }));
             })"""
         )
-        metrics["toggle_theme_ms"].append(theme_ms)
+        metrics["toggle_theme_light_to_dark_ms"].append(light_to_dark_ms)
+
+        page.wait_for_function(
+            "() => !document.documentElement.classList.contains('theme-switching')",
+            timeout=10000,
+        )
+
+        # Measure theme toggle (Dark -> Auto) under normal motion
+        dark_to_auto_ms = page.evaluate(
+            """() => new Promise((resolve) => {
+              const btn = document.getElementById('toggle-theme');
+              const t0 = performance.now();
+              btn.click();
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                resolve(performance.now() - t0);
+              }));
+            })"""
+        )
+        metrics["toggle_theme_dark_to_auto_ms"].append(dark_to_auto_ms)
 
         # Measure vowels toggle (wait for fetch on first click, then measure toggle off->on)
         page.click("#toggle-vowels")

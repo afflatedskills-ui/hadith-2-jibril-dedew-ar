@@ -63,6 +63,8 @@
   let activeWordIdx = -1;
   let activeSegIdx = 0;
   let rafId = null;
+  let themeSwitchRaf1 = null;
+  let themeSwitchRaf2 = null;
   let isSeeking = false;
   let lastTimeText = "";
   let lastSliderVal = "";
@@ -750,17 +752,48 @@
     updateLoopVisuals();
   }
 
-  function applyTheme() {
+  function cancelThemeSwitchCleanup() {
+    if (themeSwitchRaf1 !== null) {
+      cancelAnimationFrame(themeSwitchRaf1);
+      themeSwitchRaf1 = null;
+    }
+    if (themeSwitchRaf2 !== null) {
+      cancelAnimationFrame(themeSwitchRaf2);
+      themeSwitchRaf2 = null;
+    }
+  }
+
+  function applyTheme({ suppressTransitions = false } = {}) {
+    const root = document.documentElement;
+    if (suppressTransitions) {
+      cancelThemeSwitchCleanup();
+      root.classList.add("theme-switching");
+    }
+
     const mode = THEMES[state.themeIdx];
     if (mode === "auto") {
-      document.documentElement.removeAttribute("data-theme");
+      root.removeAttribute("data-theme");
       toggleTheme.textContent = "Theme: Auto";
     } else if (mode === "light") {
-      document.documentElement.setAttribute("data-theme", "light");
+      root.setAttribute("data-theme", "light");
       toggleTheme.textContent = "Theme: Light";
     } else {
-      document.documentElement.setAttribute("data-theme", "dark");
+      root.setAttribute("data-theme", "dark");
       toggleTheme.textContent = "Theme: Dark";
+    }
+
+    if (suppressTransitions) {
+      if (typeof requestAnimationFrame === "function") {
+        themeSwitchRaf1 = requestAnimationFrame(() => {
+          themeSwitchRaf1 = null;
+          themeSwitchRaf2 = requestAnimationFrame(() => {
+            themeSwitchRaf2 = null;
+            root.classList.remove("theme-switching");
+          });
+        });
+      } else {
+        root.classList.remove("theme-switching");
+      }
     }
   }
 
@@ -1606,7 +1639,7 @@
   });
   toggleTheme.addEventListener("click", () => {
     state.themeIdx = (state.themeIdx + 1) % THEMES.length;
-    applyTheme();
+    applyTheme({ suppressTransitions: true });
   });
   btnShortcuts.addEventListener("click", toggleShortcutsDialog);
   btnCloseShortcuts.addEventListener("click", () => shortcutsDialog.close());

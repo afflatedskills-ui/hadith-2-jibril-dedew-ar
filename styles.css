@@ -1378,6 +1378,14 @@ kbd {
   }
 }
 
+/* Suppress CSS transitions for one painted frame during user-triggered theme switches */
+:root.theme-switching,
+:root.theme-switching *,
+:root.theme-switching *::before,
+:root.theme-switching *::after {
+  transition: none !important;
+}
+
 /* Unified Forced Colors / Windows High Contrast layer */
 @media (forced-colors: active) {
   :where(a:any-link, button, input, [tabindex="0"]):focus-visible,
