@@ -161,14 +161,21 @@
   padding: 0.55rem 0.65rem;
   border-bottom: 1px solid var(--border, var(--border-light));
   vertical-align: top;
-  text-align: left;
+  text-align: start;
 }
 
-.variations-table th {
+.variations-table thead th {
   font-weight: 700;
   color: var(--text-muted, var(--text-muted-light));
   background: var(--surface-elevated, var(--surface-elevated-light));
   white-space: nowrap;
+}
+
+.variations-table tbody th {
+  background: transparent;
+  color: var(--text, var(--text-light));
+  font-weight: 600;
+  white-space: normal;
 }
 
 .variations-table td[lang="ar"] {
