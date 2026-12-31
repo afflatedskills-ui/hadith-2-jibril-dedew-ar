@@ -73,9 +73,9 @@
       </div>
 
       <div class="riwayah-tabs" role="tablist" aria-label="Dorar narrations">
-        <button type="button" class="riwayah-tab" role="tab" id="tab-bukhari" aria-selected="true" aria-controls="panel-bukhari" lang="ar" dir="rtl">صحيح البخاري (3208)</button>
-        <button type="button" class="riwayah-tab" role="tab" id="tab-muslim" aria-selected="false" aria-controls="panel-muslim" lang="ar" dir="rtl">صحيح مسلم (2643)</button>
-        <button type="button" class="riwayah-tab" role="tab" id="tab-jami" aria-selected="false" aria-controls="panel-jami" lang="ar" dir="rtl">صحيح الجامع (1543)</button>
+        <button type="button" class="riwayah-tab" role="tab" id="tab-bukhari" aria-selected="true" aria-controls="panel-bukhari" tabindex="0" lang="ar" dir="rtl">صحيح البخاري (3208)</button>
+        <button type="button" class="riwayah-tab" role="tab" id="tab-muslim" aria-selected="false" aria-controls="panel-muslim" tabindex="-1" lang="ar" dir="rtl">صحيح مسلم (2643)</button>
+        <button type="button" class="riwayah-tab" role="tab" id="tab-jami" aria-selected="false" aria-controls="panel-jami" tabindex="-1" lang="ar" dir="rtl">صحيح الجامع (1543)</button>
       </div>
 
       <div class="riwayah-panel" role="tabpanel" id="panel-bukhari" aria-labelledby="tab-bukhari">
@@ -109,8 +109,8 @@
       </div>
 
       <div class="variations-block">
-        <h3>Word-for-Word Differences Across Narrations</h3>
-        <div class="variations-table-wrap">
+        <h3 id="variations-table-heading">Word-for-Word Differences Across Narrations</h3>
+        <div class="variations-table-wrap" tabindex="0" role="region" aria-labelledby="variations-table-heading">
           <table class="variations-table">
             <thead>
               <tr>
@@ -172,20 +172,22 @@
       <h2 id="shortcuts-title">Keyboard shortcuts</h2>
       <button type="button" class="icon-btn" id="btn-close-shortcuts" aria-label="Close shortcuts">✕</button>
     </div>
-    <dl class="shortcuts-grid">
-      <div class="shortcut-row"><dt><kbd>Space</kbd> / <kbd>K</kbd></dt><dd>Play / Pause</dd></div>
-      <div class="shortcut-row"><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>Rewind / Forward 5s</dd></div>
-      <div class="shortcut-row"><dt><kbd>J</kbd> / <kbd>L</kbd></dt><dd>Rewind / Forward 10s</dd></div>
-      <div class="shortcut-row"><dt><kbd>&lt;</kbd> / <kbd>&gt;</kbd></dt><dd>Slower / Faster speed</dd></div>
-      <div class="shortcut-row"><dt><kbd>M</kbd></dt><dd>Mute / Unmute</dd></div>
-      <div class="shortcut-row"><dt><kbd>0</kbd> – <kbd>9</kbd></dt><dd>Jump to 0% – 90%</dd></div>
-      <div class="shortcut-row"><dt><kbd>P</kbd> / <kbd>N</kbd> or <kbd>[</kbd> / <kbd>]</kbd></dt><dd>Previous / Next chunk</dd></div>
-      <div class="shortcut-row"><dt><kbd>R</kbd></dt><dd>Loop current chunk</dd></div>
-      <div class="shortcut-row"><dt><kbd>A</kbd></dt><dd>Pick word range (A–B) to loop</dd></div>
-      <div class="shortcut-row"><dt><kbd>Q</kbd></dt><dd>Loop quote («…») in current chunk</dd></div>
-      <div class="shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Cancel pick / Clear loop / Close</dd></div>
-      <div class="shortcut-row"><dt><kbd>?</kbd></dt><dd>Show / Hide shortcuts</dd></div>
-    </dl>
+    <div class="shortcuts-body" tabindex="0" role="region" aria-label="Keyboard shortcuts list">
+      <dl class="shortcuts-grid">
+        <div class="shortcut-row"><dt><kbd>Space</kbd> / <kbd>K</kbd></dt><dd>Play / Pause</dd></div>
+        <div class="shortcut-row"><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>Rewind / Forward 5s</dd></div>
+        <div class="shortcut-row"><dt><kbd>J</kbd> / <kbd>L</kbd></dt><dd>Rewind / Forward 10s</dd></div>
+        <div class="shortcut-row"><dt><kbd>&lt;</kbd> / <kbd>&gt;</kbd></dt><dd>Slower / Faster speed</dd></div>
+        <div class="shortcut-row"><dt><kbd>M</kbd></dt><dd>Mute / Unmute</dd></div>
+        <div class="shortcut-row"><dt><kbd>0</kbd> – <kbd>9</kbd></dt><dd>Jump to 0% – 90%</dd></div>
+        <div class="shortcut-row"><dt><kbd>P</kbd> / <kbd>N</kbd> or <kbd>[</kbd> / <kbd>]</kbd></dt><dd>Previous / Next chunk</dd></div>
+        <div class="shortcut-row"><dt><kbd>R</kbd></dt><dd>Loop current chunk</dd></div>
+        <div class="shortcut-row"><dt><kbd>A</kbd></dt><dd>Pick word range (A–B) to loop</dd></div>
+        <div class="shortcut-row"><dt><kbd>Q</kbd></dt><dd>Loop quote («…») in current chunk</dd></div>
+        <div class="shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Cancel pick / Clear loop / Close</dd></div>
+        <div class="shortcut-row"><dt><kbd>?</kbd></dt><dd>Show / Hide shortcuts</dd></div>
+      </dl>
+    </div>
   </dialog>
 
   <footer class="player-dock" lang="en" aria-label="Audio player">
@@ -276,14 +278,47 @@
   <script src="../app.js" defer></script>
   <script>
     (() => {
+      const tablist = document.querySelector('[role="tablist"]');
       const tabs = Array.from(document.querySelectorAll(".riwayah-tab"));
       const panels = Array.from(document.querySelectorAll(".riwayah-panel"));
-      tabs.forEach((tab) => {
-        tab.addEventListener("click", () => {
-          const targetId = tab.getAttribute("aria-controls");
-          tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
-          panels.forEach((p) => { p.hidden = p.id !== targetId; });
+      if (!tablist || tabs.length === 0) return;
+
+      const activateTab = (tab, { moveFocus = false } = {}) => {
+        const targetId = tab.getAttribute("aria-controls");
+        tabs.forEach((t) => {
+          const isSelected = t === tab;
+          t.setAttribute("aria-selected", String(isSelected));
+          t.setAttribute("tabindex", isSelected ? "0" : "-1");
         });
+        panels.forEach((p) => { p.hidden = p.id !== targetId; });
+        if (moveFocus) tab.focus();
+      };
+
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => activateTab(tab));
+      });
+
+      tablist.addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+        const currentTab = e.target?.closest?.('[role="tab"]');
+        const currentIndex = tabs.indexOf(currentTab);
+        if (currentIndex === -1) return;
+
+        let nextIndex = null;
+        if (e.key === "ArrowRight") {
+          nextIndex = (currentIndex + 1) % tabs.length;
+        } else if (e.key === "ArrowLeft") {
+          nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        } else if (e.key === "Home") {
+          nextIndex = 0;
+        } else if (e.key === "End") {
+          nextIndex = tabs.length - 1;
+        }
+
+        if (nextIndex !== null) {
+          e.preventDefault();
+          activateTab(tabs[nextIndex], { moveFocus: true });
+        }
       });
     })();
   </script>
