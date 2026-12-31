@@ -1615,8 +1615,12 @@
   // Standard YouTube & media player keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const tag = document.activeElement?.tagName;
+    const activeEl = document.activeElement;
+    const tag = activeEl?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const inTablist = Boolean(
+      activeEl?.matches?.('[role="tab"]') || activeEl?.closest?.('[role="tablist"]')
+    );
 
     if (e.key === "Escape") {
       if (shortcutsDialog.open) {
@@ -1641,9 +1645,11 @@
       e.preventDefault();
       togglePlay();
     } else if (e.key === "ArrowLeft") {
+      if (inTablist) return;
       e.preventDefault();
       seekRelative(-5);
     } else if (e.key === "ArrowRight") {
+      if (inTablist) return;
       e.preventDefault();
       seekRelative(5);
     } else if (key === "j") {
