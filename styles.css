@@ -292,6 +292,17 @@ body {
   outline-offset: 2px;
 }
 
+/* Shared semantic active-state cues for current-page links and selected tabs
+   (WCAG 2.2 SC 1.4.1 / G14 / G182 and SC 1.4.11) */
+a[href][aria-current="page"],
+[role="tab"][aria-selected="true"] {
+  background: var(--state-active-bg);
+  border: var(--state-border-width-active) solid var(--state-active-border);
+  color: var(--state-active-fg);
+  padding: calc(var(--control-pad-y, 0.35rem) - 1px) calc(var(--control-pad-x, 0.75rem) - 1px);
+  box-shadow: inset 0 -3px 0 currentColor;
+}
+
 /* Header */
 .site-header {
   background: var(--surface);
@@ -1361,7 +1372,8 @@ kbd {
   .segment-loop-btn,
   .word,
   .player-alert-btn,
-  .dock-action-btn {
+  .dock-action-btn,
+  .hadith-nav-pill {
     transition: none;
   }
 }
@@ -1380,7 +1392,9 @@ kbd {
   .chunk-pill.is-active,
   .segment-card.is-active .segment-play-btn,
   .segment-play-btn[aria-pressed="true"],
-  .segment-card.is-active .segment-play-btn[aria-pressed="true"] {
+  .segment-card.is-active .segment-play-btn[aria-pressed="true"],
+  a[href][aria-current="page"],
+  [role="tab"][aria-selected="true"] {
     forced-color-adjust: none;
     background: Highlight;
     border-color: Highlight;
