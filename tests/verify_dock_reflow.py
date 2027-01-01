@@ -65,7 +65,6 @@ def measure_viewport(page, width: int, height: int, coarse: bool, loop_bar_visib
                 if (count) count.hidden = false;
                 if (text) text.textContent = 'Looping phrase (Chunk 1)';
                 document.body.classList.add('has-loop-bar');
-                document.documentElement.classList.add('has-loop-bar');
             }"""
         )
     else:
@@ -74,11 +73,10 @@ def measure_viewport(page, width: int, height: int, coarse: bool, loop_bar_visib
                 const bar = document.getElementById('loop-bar');
                 if (bar) bar.hidden = true;
                 document.body.classList.remove('has-loop-bar');
-                document.documentElement.classList.remove('has-loop-bar');
             }"""
         )
 
-    # Allow ResizeObserver on .player-dock to update --dock-height
+    # Allow ResizeObserver on .player-dock to update chrome offsets
     page.evaluate(
         "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
     )
@@ -225,7 +223,7 @@ def measure_loop_bar(page):
             const bodyStyle = getComputedStyle(document.body);
             const htmlStyle = getComputedStyle(doc);
 
-            const dockHeightVar = parseFloat(doc.style.getPropertyValue('--dock-height')) || 0;
+            const rootFontSize = parseFloat(htmlStyle.fontSize) || 16;
             const visibleBtns = Array.from(actions.querySelectorAll('.loop-bar-btn'))
                 .filter((b) => !b.hidden)
                 .map((b) => {
@@ -261,7 +259,7 @@ def measure_loop_bar(page):
                 visibleBtns,
                 dockPosition: dockStyle.position,
                 dockHeight: dockRect.height,
-                dockHeightVar,
+                rootFontSize,
                 bodyPaddingBottom: parseFloat(bodyStyle.paddingBottom) || 0,
                 scrollPaddingBottom: parseFloat(htmlStyle.scrollPaddingBottom) || 0,
             };
@@ -371,13 +369,20 @@ def run_loop_bar_checks(browser, url: str, screenshot_dir: Path | None, prefix: 
                     )
 
             expected_dock_h = int(m["dockHeight"] + 0.9999)
-            if abs(m["dockHeightVar"] - expected_dock_h) > 1.5:
-                failures.append(
-                    f"[{case_name}] --dock-height ({m['dockHeightVar']:.1f}px) does not match "
-                    f"measured dock height ({m['dockHeight']:.1f}px)"
-                )
-
+            rem = m["rootFontSize"]
             if m["dockPosition"] == "fixed":
+                expected_body_pad = expected_dock_h + 1.5 * rem
+                expected_scroll_pad = expected_dock_h + 1.0 * rem
+                if abs(m["bodyPaddingBottom"] - expected_body_pad) > 1.5:
+                    failures.append(
+                        f"[{case_name}] body padding-bottom ({m['bodyPaddingBottom']:.1f}px) "
+                        f"does not match expected ({expected_body_pad:.1f}px for dock {m['dockHeight']:.1f}px)"
+                    )
+                if abs(m["scrollPaddingBottom"] - expected_scroll_pad) > 1.5:
+                    failures.append(
+                        f"[{case_name}] html scroll-padding-bottom ({m['scrollPaddingBottom']:.1f}px) "
+                        f"does not match expected ({expected_scroll_pad:.1f}px for dock {m['dockHeight']:.1f}px)"
+                    )
                 if m["bodyPaddingBottom"] < m["dockHeight"] - 1.0:
                     failures.append(
                         f"[{case_name}] body padding-bottom ({m['bodyPaddingBottom']:.1f}px) "
@@ -388,6 +393,15 @@ def run_loop_bar_checks(browser, url: str, screenshot_dir: Path | None, prefix: 
                         f"[{case_name}] html scroll-padding-bottom ({m['scrollPaddingBottom']:.1f}px) "
                         f"< dockHeight ({m['dockHeight']:.1f}px)"
                     )
+            else:
+                if m["bodyPaddingBottom"] > 0.5:
+                    failures.append(
+                        f"[{case_name}] unpinned dock should clear body padding-bottom, got {m['bodyPaddingBottom']:.1f}px"
+                    )
+                if m["scrollPaddingBottom"] > 0.5:
+                    failures.append(
+                        f"[{case_name}] unpinned dock should clear html scroll-padding-bottom, got {m['scrollPaddingBottom']:.1f}px"
+                    )
 
             if screenshot_dir and state_name == "quote-loop":
                 if m["dockPosition"] != "fixed":
@@ -395,7 +409,7 @@ def run_loop_bar_checks(browser, url: str, screenshot_dir: Path | None, prefix: 
                 out_file = screenshot_dir / f"{prefix}loop-bar-{sc['name']}-{state_name}.png"
                 page.screenshot(path=str(out_file))
 
-        # Verify rapid transitions immediately update --dock-height without stale cached values
+        # Verify rapid transitions immediately update computed offsets without stale cached values
         if sc["name"] == "390x844-default":
             rapid_results = page.evaluate(
                 """() => {
@@ -405,8 +419,19 @@ def run_loop_bar_checks(browser, url: str, screenshot_dir: Path | None, prefix: 
                     if (audio) audio.muted = true;
                     const check = (label) => {
                         const actual = Math.ceil(dock.getBoundingClientRect().height);
-                        const varVal = parseFloat(doc.style.getPropertyValue('--dock-height')) || 0;
-                        return { label, actual, varVal };
+                        const htmlStyle = getComputedStyle(doc);
+                        const bodyStyle = getComputedStyle(document.body);
+                        const rem = parseFloat(htmlStyle.fontSize) || 16;
+                        const scrollPad = parseFloat(htmlStyle.scrollPaddingBottom) || 0;
+                        const bodyPad = parseFloat(bodyStyle.paddingBottom) || 0;
+                        return {
+                            label,
+                            actual,
+                            expectedScrollPad: actual + rem,
+                            expectedBodyPad: actual + 1.5 * rem,
+                            scrollPad,
+                            bodyPad,
+                        };
                     };
                     const out = [];
                     document.getElementById('btn-loop-clear').click();
@@ -425,10 +450,15 @@ def run_loop_bar_checks(browser, url: str, screenshot_dir: Path | None, prefix: 
                 }"""
             )
             for item in rapid_results:
-                if abs(item["varVal"] - item["actual"]) > 1.5:
+                if abs(item["scrollPad"] - item["expectedScrollPad"]) > 1.5:
                     failures.append(
-                        f"[loop-bar/rapid/{item['label']}] stale --dock-height: "
-                        f"var={item['varVal']}px vs actual={item['actual']}px"
+                        f"[loop-bar/rapid/{item['label']}] stale html scroll-padding-bottom: "
+                        f"{item['scrollPad']}px vs expected {item['expectedScrollPad']}px (dock={item['actual']}px)"
+                    )
+                if abs(item["bodyPad"] - item["expectedBodyPad"]) > 1.5:
+                    failures.append(
+                        f"[loop-bar/rapid/{item['label']}] stale body padding-bottom: "
+                        f"{item['bodyPad']}px vs expected {item['expectedBodyPad']}px (dock={item['actual']}px)"
                     )
 
         context.close()
@@ -553,7 +583,7 @@ def run_checks(screenshot_dir: Path | None, prefix: str):
     print(
         f"PASSED: All {len(VIEWPORT_WIDTHS) * 2 * 2} viewport/pointer/loop-bar combinations and "
         f"{loop_checks} loop-bar wrapping/reflow checks have zero horizontal overflow, zero clipping, "
-        "valid target sizes, and accurate --dock-height."
+        "valid target sizes, and accurate chrome offsets."
     )
     return 0
 

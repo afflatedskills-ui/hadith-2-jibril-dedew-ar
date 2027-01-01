@@ -230,15 +230,6 @@
   display: none;
 }
 
-:root.has-loop-bar,
-:root.has-player-alert {
-  --dock-height: calc(11.25rem + env(safe-area-inset-bottom, 0px));
-}
-
-:root.has-loop-bar.has-player-alert {
-  --dock-height: calc(14.5rem + env(safe-area-inset-bottom, 0px));
-}
-
 html {
   scroll-behavior: smooth;
   scroll-padding-top: calc(var(--sticky-height) + 0.75rem);
@@ -1338,7 +1329,7 @@ kbd {
 
 /* Dynamically unpin chrome when viewport reading band shrinks below threshold */
 :root.chrome-unpin-top {
-  scroll-padding-top: 0;
+  scroll-padding-top: 0 !important;
 }
 
 :root.chrome-unpin-top .sticky-controls {
@@ -1354,13 +1345,13 @@ kbd {
 }
 
 :root.chrome-unpin-bottom {
-  scroll-padding-bottom: 0;
+  scroll-padding-bottom: 0 !important;
 }
 
 :root.chrome-unpin-bottom body,
 :root.chrome-unpin-bottom body.has-loop-bar,
 :root.chrome-unpin-bottom body.has-player-alert {
-  padding-bottom: 0;
+  padding-bottom: 0 !important;
 }
 
 :root.chrome-unpin-bottom .player-dock {
@@ -1371,14 +1362,14 @@ kbd {
 /* Unpin chrome and wrap chunk strip on short viewports before script execution (e.g. 400% zoom or 200% text resize) */
 @media (max-height: 34em) {
   html {
-    scroll-padding-top: 0;
-    scroll-padding-bottom: 0;
+    scroll-padding-top: 0 !important;
+    scroll-padding-bottom: 0 !important;
   }
 
   body,
   body.has-loop-bar,
   body.has-player-alert {
-    padding-bottom: 0;
+    padding-bottom: 0 !important;
   }
 
   .sticky-controls,

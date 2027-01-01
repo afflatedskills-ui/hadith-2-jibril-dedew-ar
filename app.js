@@ -73,8 +73,10 @@
   let isSeeking = false;
   let lastTimeText = "";
   let lastSliderVal = "";
-  let lastStickyHeight = "";
-  let lastDockHeight = "";
+  let chromeOffsetRafId = null;
+  let lastScrollPaddingTop = "";
+  let lastScrollPaddingBottom = "";
+  let lastBodyPaddingBottom = "";
   let isTopUnpinned = false;
   let isBottomUnpinned = false;
   let lastLoopWrapAt = 0;
@@ -176,8 +178,14 @@
   }
 
   function syncChromeOffsets() {
+    if (chromeOffsetRafId !== null) {
+      cancelAnimationFrame(chromeOffsetRafId);
+      chromeOffsetRafId = null;
+    }
+
     const root = document.documentElement;
     const rootStyle = root.style;
+    const bodyStyle = document.body.style;
     let stickyHeight = 0;
     let pinnedStickyHeight = 0;
     let dockHeight = 0;
@@ -187,48 +195,78 @@
       if (Number.isFinite(h) && h > 0) {
         stickyHeight = h;
         pinnedStickyHeight = getPinnedStickyHeight(h);
-        const val = `${h}px`;
-        if (val !== lastStickyHeight) {
-          lastStickyHeight = val;
-          rootStyle.setProperty("--sticky-height", val);
-        }
       }
     }
     if (playerDock) {
       const h = Math.ceil(playerDock.getBoundingClientRect().height);
       if (Number.isFinite(h) && h > 0) {
         dockHeight = h;
-        const val = `${h}px`;
-        if (val !== lastDockHeight) {
-          lastDockHeight = val;
-          rootStyle.setProperty("--dock-height", val);
-        }
       }
     }
 
     const viewportHeight = getViewportHeight();
+    let nextTopUnpinned = isTopUnpinned;
+    let nextBottomUnpinned = isBottomUnpinned;
     if (Number.isFinite(viewportHeight) && viewportHeight > 0 && (stickyHeight > 0 || dockHeight > 0)) {
       const dockOnlyBand = viewportHeight - dockHeight;
-      const nextBottomUnpinned = isBottomUnpinned
+      nextBottomUnpinned = isBottomUnpinned
         ? dockOnlyBand < REPIN_READING_BAND
         : dockOnlyBand < MIN_READING_BAND;
 
       const combinedBand = viewportHeight - pinnedStickyHeight - dockHeight;
-      const nextTopUnpinned = nextBottomUnpinned
+      nextTopUnpinned = nextBottomUnpinned
         ? true
         : isTopUnpinned
           ? combinedBand < REPIN_READING_BAND
           : combinedBand < MIN_READING_BAND;
-
-      if (nextTopUnpinned !== isTopUnpinned) {
-        isTopUnpinned = nextTopUnpinned;
-        root.classList.toggle("chrome-unpin-top", isTopUnpinned);
-      }
-      if (nextBottomUnpinned !== isBottomUnpinned) {
-        isBottomUnpinned = nextBottomUnpinned;
-        root.classList.toggle("chrome-unpin-bottom", isBottomUnpinned);
-      }
     }
+
+    if (nextTopUnpinned !== isTopUnpinned) {
+      isTopUnpinned = nextTopUnpinned;
+      root.classList.toggle("chrome-unpin-top", isTopUnpinned);
+    }
+    if (nextBottomUnpinned !== isBottomUnpinned) {
+      isBottomUnpinned = nextBottomUnpinned;
+      root.classList.toggle("chrome-unpin-bottom", isBottomUnpinned);
+    }
+
+    const nextScrollPaddingTop = isTopUnpinned
+      ? ""
+      : stickyHeight > 0
+        ? `calc(${stickyHeight}px + 0.75rem)`
+        : lastScrollPaddingTop;
+    if (nextScrollPaddingTop !== lastScrollPaddingTop) {
+      lastScrollPaddingTop = nextScrollPaddingTop;
+      rootStyle.scrollPaddingTop = nextScrollPaddingTop;
+    }
+
+    const nextScrollPaddingBottom = isBottomUnpinned
+      ? ""
+      : dockHeight > 0
+        ? `calc(${dockHeight}px + 1rem)`
+        : lastScrollPaddingBottom;
+    if (nextScrollPaddingBottom !== lastScrollPaddingBottom) {
+      lastScrollPaddingBottom = nextScrollPaddingBottom;
+      rootStyle.scrollPaddingBottom = nextScrollPaddingBottom;
+    }
+
+    const nextBodyPaddingBottom = isBottomUnpinned
+      ? ""
+      : dockHeight > 0
+        ? `calc(${dockHeight}px + 1.5rem)`
+        : lastBodyPaddingBottom;
+    if (nextBodyPaddingBottom !== lastBodyPaddingBottom) {
+      lastBodyPaddingBottom = nextBodyPaddingBottom;
+      bodyStyle.paddingBottom = nextBodyPaddingBottom;
+    }
+  }
+
+  function scheduleChromeOffsetSync() {
+    if (chromeOffsetRafId !== null) return;
+    chromeOffsetRafId = requestAnimationFrame(() => {
+      chromeOffsetRafId = null;
+      syncChromeOffsets();
+    });
   }
 
   function formatTime(sec) {
@@ -315,7 +353,6 @@
     playerAlert.hidden = false;
     playerAlertText.textContent = msg || "";
     document.body.classList.add("has-player-alert");
-    document.documentElement.classList.add("has-player-alert");
 
     if (liveAlert) {
       liveAlert.textContent = "";
@@ -350,7 +387,6 @@
     if (playerAlert) playerAlert.hidden = true;
 
     document.body.classList.remove("has-player-alert");
-    document.documentElement.classList.remove("has-player-alert");
     syncChromeOffsets();
 
     if (focusWasInAlert) {
@@ -475,7 +511,6 @@
 
     const hasLoopBar = !loopBar.hidden;
     document.body.classList.toggle("has-loop-bar", hasLoopBar);
-    document.documentElement.classList.toggle("has-loop-bar", hasLoopBar);
     syncChromeOffsets();
     syncPlaybackControls();
   }
@@ -544,7 +579,7 @@
     lastLoopWrapAt = 0;
 
     applyBodyClasses();
-    setActiveSegment(segIdx, true);
+    setActiveSegment(segIdx, true, false);
     updateLoopVisuals();
     seekTo(data.segments[segIdx].s, true);
     announceStatus(`Looping Chunk ${segIdx + 1}`);
@@ -967,7 +1002,6 @@
     toggleNotes.setAttribute("aria-pressed", String(state.showNotes));
     toggleAutoscroll.setAttribute("aria-pressed", String(state.autoScroll));
     toggleChunkMode.setAttribute("aria-pressed", String(state.singleChunk));
-    updateLoopVisuals();
   }
 
   function cancelThemeSwitchCleanup() {
@@ -1248,7 +1282,7 @@
 
     chunkNav.replaceChildren(navFrag);
     segmentsContainer.replaceChildren(segFrag);
-    setActiveSegment(0, false);
+    setActiveSegment(0, false, false);
     updateLoopVisuals();
     syncPlaybackControls();
     setupMediaSession();
@@ -1291,7 +1325,7 @@
     return 0;
   }
 
-  function setActiveSegment(segIdx, shouldScroll) {
+  function setActiveSegment(segIdx, shouldScroll, syncLoopVisuals = true) {
     if (segIdx < 0 || segIdx >= segmentEls.length) return;
     flushSegmentState(segIdx);
     if (activeSegIdx !== segIdx || !segmentEls[segIdx].classList.contains("is-active")) {
@@ -1307,7 +1341,7 @@
       if (shouldScroll && state.autoScroll) {
         segmentEls[segIdx].scrollIntoView({ behavior: scrollBehavior(), block: "center" });
       }
-      if (state.loopChunk && !state.loopRange) {
+      if (syncLoopVisuals && state.loopChunk && !state.loopRange) {
         updateLoopVisuals();
       }
       syncPlaybackControls();
@@ -1575,7 +1609,7 @@
 
     state.targetChunkEnd = state.singleChunk && !state.loopChunk ? seg.e + 0.15 : null;
     flushSegmentState(clamped);
-    setActiveSegment(clamped, true);
+    setActiveSegment(clamped, true, false);
     updateLoopVisuals();
     seekTo(seg.s, autoplay);
   }
@@ -2083,17 +2117,17 @@
   // Initialize
   applyBodyClasses();
   applyTheme();
-  syncChromeOffsets();
+  updateLoopVisuals();
 
   if (typeof ResizeObserver === "function") {
-    const chromeResizeObserver = new ResizeObserver(syncChromeOffsets);
+    const chromeResizeObserver = new ResizeObserver(scheduleChromeOffsetSync);
     if (stickyControls) chromeResizeObserver.observe(stickyControls);
     if (playerDock) chromeResizeObserver.observe(playerDock);
   }
-  window.addEventListener("resize", syncChromeOffsets, { passive: true });
+  window.addEventListener("resize", scheduleChromeOffsetSync, { passive: true });
   window.addEventListener("beforeprint", flushAllPendingSegments);
   if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", syncChromeOffsets, { passive: true });
+    window.visualViewport.addEventListener("resize", scheduleChromeOffsetSync, { passive: true });
   }
 
   if (chunkNav) {
