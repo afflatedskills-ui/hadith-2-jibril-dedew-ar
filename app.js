@@ -50,11 +50,16 @@
   const MIN_READING_BAND = 160;
   const CHROME_UNPIN_HYSTERESIS = 24;
   const REPIN_READING_BAND = MIN_READING_BAND + CHROME_UNPIN_HYSTERESIS;
+  const PROGRESSIVE_BATCH_SIZE = 2;
+  const PROGRESSIVE_BATCH_WORD_BUDGET = 108;
 
   let data = null;
   let words = []; // Flat sorted array: { idx, segIdx, s, e, el, v, vf }
   let segmentEls = [];
-  let segmentNoteTargets = []; // Per-segment { ar, ms, en } DOM containers and anchor nodes
+  let segmentWordRanges = []; // Per-segment { start, end } indices into words[]
+  let segmentVowelState = []; // Per-segment boolean: true if full vowels applied
+  let segmentNoteTargets = []; // Per-segment { ar } DOM containers and anchor nodes
+  let segmentNotesHydrated = []; // Per-segment boolean: true if .visual-note spans inserted
   let chunkPillEls = [];
   let segmentPlayBtns = [];
   let segmentLoopBtns = [];
@@ -89,9 +94,13 @@
   let vowelsPromise = null;
   let vowelsLoaded = false;
   let vowelsToggleToken = 0;
+  let vowelsBatchToken = 0;
+  let vowelsBatchCancel = null;
   let notesPromise = null;
-  let notesHydrated = false;
+  let notesData = null;
   let notesToggleToken = 0;
+  let notesBatchToken = 0;
+  let notesBatchCancel = null;
 
   const state = {
     fullVowels: false,
@@ -581,21 +590,159 @@
     }
   }
 
-  function getWordText(w) {
-    return state.fullVowels && w.vf ? w.vf : w.v;
+  function getWordText(w, fullVowels = state.fullVowels) {
+    return fullVowels && w.vf ? w.vf : w.v;
+  }
+
+  function partitionSegmentsByViewport() {
+    const count = segmentEls.length;
+    if (count === 0) return { visible: [], offscreen: [] };
+    const vh = getViewportHeight() || window.innerHeight || 800;
+    let firstVisible = -1;
+    let lastVisible = -1;
+
+    for (let i = 0; i < count; i++) {
+      const rect = segmentEls[i].getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < vh) {
+        if (firstVisible === -1) firstVisible = i;
+        lastVisible = i;
+      }
+    }
+
+    if (firstVisible === -1) {
+      const center = Math.max(0, Math.min(count - 1, activeSegIdx));
+      firstVisible = center;
+      lastVisible = center;
+    }
+
+    // Update strictly viewport-visible cards synchronously on Frame 1
+    const visible = [];
+    for (let i = firstVisible; i <= lastVisible; i++) {
+      visible.push(i);
+    }
+
+    // Prioritize the 1-card buffer above/below first, then remaining offscreen cards outward
+    const offscreen = [];
+    let below = lastVisible + 1;
+    let above = firstVisible - 1;
+    while (below < count || above >= 0) {
+      if (below < count) offscreen.push(below++);
+      if (above >= 0) offscreen.push(above--);
+    }
+
+    return { visible, offscreen };
+  }
+
+  function scheduleProgressiveQueue(queue, isTokenValid, processSegment) {
+    if (!queue.length) return null;
+    let cursor = 0;
+    let rafHandle = null;
+    let cancelled = false;
+
+    const cancel = () => {
+      cancelled = true;
+      if (rafHandle !== null) {
+        cancelAnimationFrame(rafHandle);
+        rafHandle = null;
+      }
+    };
+
+    const runBatch = () => {
+      rafHandle = null;
+      if (cancelled || !isTokenValid()) return;
+
+      let processed = 0;
+      let batchWords = 0;
+      while (cursor < queue.length && processed < PROGRESSIVE_BATCH_SIZE) {
+        const segIdx = queue[cursor];
+        const range = segmentWordRanges[segIdx];
+        const segWords = range ? range.end - range.start : 0;
+        if (processed > 0 && batchWords + segWords > PROGRESSIVE_BATCH_WORD_BUDGET) {
+          break;
+        }
+        cursor++;
+        const didWork = processSegment(segIdx);
+        if (didWork) {
+          processed++;
+          batchWords += segWords;
+        }
+      }
+
+      if (cursor < queue.length && !cancelled && isTokenValid()) {
+        rafHandle = requestAnimationFrame(runBatch);
+      }
+    };
+
+    // Wait one rAF before starting so Frame 1 paints only the visible cards;
+    // runBatch then runs on Frame 2, 3, ... (2 cards per frame).
+    rafHandle = requestAnimationFrame(() => {
+      rafHandle = null;
+      if (cancelled || !isTokenValid()) return;
+      rafHandle = requestAnimationFrame(runBatch);
+    });
+
+    return cancel;
+  }
+
+  function cancelVowelsQueue() {
+    vowelsBatchToken += 1;
+    if (vowelsBatchCancel) {
+      vowelsBatchCancel();
+      vowelsBatchCancel = null;
+    }
+  }
+
+  function cancelNotesQueue() {
+    notesBatchToken += 1;
+    if (notesBatchCancel) {
+      notesBatchCancel();
+      notesBatchCancel = null;
+    }
+  }
+
+  function applySegmentVowels(segIdx, targetFull) {
+    if (segIdx < 0 || segIdx >= segmentWordRanges.length) return false;
+    if (segmentVowelState[segIdx] === targetFull) return false;
+    const range = segmentWordRanges[segIdx];
+    if (!range) return false;
+    for (let i = range.start; i < range.end; i++) {
+      const w = words[i];
+      const nextText = getWordText(w, targetFull);
+      if (w.el.textContent !== nextText) {
+        renderWordContent(w.el, nextText);
+      }
+    }
+    segmentVowelState[segIdx] = targetFull;
+    return true;
   }
 
   function applyVowelMode() {
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i];
-      renderWordContent(w.el, getWordText(w));
-    }
+    cancelVowelsQueue();
+    const token = vowelsBatchToken;
+    const targetFull = state.fullVowels;
+
+    // Read viewport geometry BEFORE any DOM writes to avoid forced synchronous layout
+    const { visible, offscreen } = partitionSegmentsByViewport();
+
     if (activeWordIdx !== -1 && words[activeWordIdx]) {
-      activeWordPreview.textContent = getWordText(words[activeWordIdx]);
+      activeWordPreview.textContent = getWordText(words[activeWordIdx], targetFull);
     }
     if (toggleVowels) {
-      toggleVowels.setAttribute("aria-pressed", String(state.fullVowels));
-      toggleVowels.textContent = state.fullVowels ? "Vowels: Full" : "Vowels: Standard";
+      toggleVowels.setAttribute("aria-pressed", String(targetFull));
+      toggleVowels.textContent = targetFull ? "Vowels: Full" : "Vowels: Standard";
+    }
+
+    for (let i = 0; i < visible.length; i++) {
+      applySegmentVowels(visible[i], targetFull);
+    }
+
+    const pendingOffscreen = offscreen.filter((idx) => segmentVowelState[idx] !== targetFull);
+    if (pendingOffscreen.length) {
+      vowelsBatchCancel = scheduleProgressiveQueue(
+        pendingOffscreen,
+        () => token === vowelsBatchToken,
+        (segIdx) => applySegmentVowels(segIdx, targetFull)
+      );
     }
   }
 
@@ -665,34 +812,84 @@
       });
   }
 
-  function hydrateVisualNotes(notesBySegment) {
-    if (notesHydrated) return;
-    for (let segIdx = 0; segIdx < notesBySegment.length; segIdx++) {
-      const segNotes = notesBySegment[segIdx];
-      const targets = segmentNoteTargets[segIdx];
-      if (!segNotes || !targets) continue;
+  function hydrateSegmentNotes(segIdx) {
+    if (!notesData || segmentNotesHydrated[segIdx]) return false;
+    const segNotes = notesData[segIdx];
+    const targets = segmentNoteTargets[segIdx];
+    segmentNotesHydrated[segIdx] = true;
+    if (!segNotes || !targets) return false;
 
-      for (const field of ["ar"]) {
-        const list = segNotes[field];
-        const target = targets[field];
-        if (!Array.isArray(list) || !list.length || !target) continue;
+    let inserted = false;
+    for (const field of ["ar"]) {
+      const list = segNotes[field];
+      const target = targets[field];
+      if (!Array.isArray(list) || !list.length || !target) continue;
 
-        for (let j = 0; j < list.length; j++) {
-          const entry = list[j];
-          const anchor = target.anchors[entry.i] ?? null;
-          const note = document.createElement("span");
-          note.className = "visual-note";
-          note.textContent = `[${entry.v}]`;
-          target.container.insertBefore(note, anchor);
-          target.container.insertBefore(document.createTextNode(" "), anchor);
-        }
+      for (let j = 0; j < list.length; j++) {
+        const entry = list[j];
+        const anchor = target.anchors[entry.i] ?? null;
+        const note = document.createElement("span");
+        note.className = "visual-note";
+        note.textContent = `[${entry.v}]`;
+        target.container.insertBefore(note, anchor);
+        target.container.insertBefore(document.createTextNode(" "), anchor);
+        inserted = true;
       }
     }
-    notesHydrated = true;
+    return inserted;
+  }
+
+  function applySegmentNotesState(segIdx, targetShow) {
+    const card = segmentEls[segIdx];
+    if (!card) return false;
+    let didWork = false;
+    if (notesData && !segmentNotesHydrated[segIdx]) {
+      if (hydrateSegmentNotes(segIdx)) didWork = true;
+    }
+    const currentlyShown = card.classList.contains("show-notes");
+    if (currentlyShown !== targetShow) {
+      card.classList.toggle("show-notes", targetShow);
+      didWork = true;
+    }
+    return didWork;
+  }
+
+  function applyNotesMode() {
+    cancelNotesQueue();
+    const token = notesBatchToken;
+    const targetShow = state.showNotes;
+
+    // Read viewport geometry BEFORE any DOM writes to avoid forced synchronous layout
+    const { visible, offscreen } = partitionSegmentsByViewport();
+
+    document.body.classList.toggle("show-notes", targetShow);
+    if (toggleNotes) {
+      toggleNotes.setAttribute("aria-pressed", String(targetShow));
+    }
+
+    for (let i = 0; i < visible.length; i++) {
+      applySegmentNotesState(visible[i], targetShow);
+    }
+
+    const pendingOffscreen = offscreen.filter((idx) => {
+      const card = segmentEls[idx];
+      if (!card) return false;
+      const needsHydrate = Boolean(notesData && !segmentNotesHydrated[idx]);
+      const needsToggle = card.classList.contains("show-notes") !== targetShow;
+      return needsHydrate || needsToggle;
+    });
+
+    if (pendingOffscreen.length) {
+      notesBatchCancel = scheduleProgressiveQueue(
+        pendingOffscreen,
+        () => token === notesBatchToken,
+        (segIdx) => applySegmentNotesState(segIdx, targetShow)
+      );
+    }
   }
 
   function ensureVisualNotes() {
-    if (notesHydrated) return Promise.resolve();
+    if (notesData) return Promise.resolve();
     if (!notesPromise) {
       notesPromise = fetch("data/transcript-notes.json")
         .then((res) => {
@@ -701,7 +898,10 @@
         })
         .then((notesBySegment) => {
           if (!Array.isArray(notesBySegment)) throw new Error("Invalid notes payload");
-          hydrateVisualNotes(notesBySegment);
+          notesData = notesBySegment;
+          for (let segIdx = 0; segIdx < notesData.length; segIdx++) {
+            hydrateSegmentNotes(segIdx);
+          }
         })
         .catch((err) => {
           notesPromise = null;
@@ -717,9 +917,9 @@
     const next = !state.showNotes;
     state.showNotes = next;
 
-    if (!next || notesHydrated) {
-      if (next && notesHydrated && activeAlertSource === "notes") clearAlert();
-      applyBodyClasses();
+    if (!next || notesData) {
+      if (next && notesData && activeAlertSource === "notes") clearAlert();
+      applyNotesMode();
       return;
     }
 
@@ -729,12 +929,12 @@
       .then(() => {
         if (token !== notesToggleToken || !state.showNotes) return;
         if (activeAlertSource === "notes") clearAlert();
-        applyBodyClasses();
+        applyNotesMode();
       })
       .catch(() => {
         if (token !== notesToggleToken) return;
         state.showNotes = false;
-        applyBodyClasses();
+        applyNotesMode();
         announceAlert("Failed to load visual notes.", {
           source: "notes",
           onRetry: () => {
@@ -742,6 +942,24 @@
           },
         });
       });
+  }
+
+  function flushSegmentState(segIdx) {
+    if (segIdx < 0 || segIdx >= segmentEls.length) return;
+    if (vowelsLoaded || !state.fullVowels) {
+      applySegmentVowels(segIdx, state.fullVowels);
+    }
+    if (notesData || !state.showNotes) {
+      applySegmentNotesState(segIdx, state.showNotes);
+    }
+  }
+
+  function flushAllPendingSegments() {
+    cancelVowelsQueue();
+    cancelNotesQueue();
+    for (let i = 0; i < segmentEls.length; i++) {
+      flushSegmentState(i);
+    }
   }
 
   function applyBodyClasses() {
@@ -830,10 +1048,17 @@
   }
 
   function renderTranscript(transcript) {
+    cancelVowelsQueue();
+    cancelNotesQueue();
+    vowelsToggleToken += 1;
+    notesToggleToken += 1;
     data = transcript;
     words = [];
     segmentEls = [];
+    segmentWordRanges = [];
+    segmentVowelState = [];
     segmentNoteTargets = [];
+    segmentNotesHydrated = [];
     chunkPillEls = [];
     segmentPlayBtns = [];
     segmentLoopBtns = [];
@@ -842,7 +1067,7 @@
     vowelsPromise = null;
     vowelsLoaded = false;
     notesPromise = null;
-    notesHydrated = false;
+    notesData = null;
 
     audio.src = data.audio_src;
     seekSlider.max = String(data.duration);
@@ -928,6 +1153,7 @@
       const quotesInSeg = [];
       let inQuote = false;
       let currentQuoteStart = null;
+      const segWordStart = words.length;
 
       for (const item of seg.ar) {
         if (item.t === "n") {
@@ -1012,6 +1238,9 @@
       segmentNoteTargets.push({
         ar: { container: arBlock, anchors: arAnchors },
       });
+      segmentWordRanges.push({ start: segWordStart, end: words.length });
+      segmentVowelState.push(false);
+      segmentNotesHydrated.push(false);
 
       segFrag.appendChild(card);
       segmentEls.push(card);
@@ -1064,6 +1293,7 @@
 
   function setActiveSegment(segIdx, shouldScroll) {
     if (segIdx < 0 || segIdx >= segmentEls.length) return;
+    flushSegmentState(segIdx);
     if (activeSegIdx !== segIdx || !segmentEls[segIdx].classList.contains("is-active")) {
       segmentEls.forEach((el, i) => el.classList.toggle("is-active", i === segIdx));
       chunkPillEls.forEach((el, i) => el.classList.toggle("is-active", i === segIdx));
@@ -1344,6 +1574,7 @@
     }
 
     state.targetChunkEnd = state.singleChunk && !state.loopChunk ? seg.e + 0.15 : null;
+    flushSegmentState(clamped);
     setActiveSegment(clamped, true);
     updateLoopVisuals();
     seekTo(seg.s, autoplay);
@@ -1759,6 +1990,10 @@
   });
 
   function loadTranscript() {
+    cancelVowelsQueue();
+    cancelNotesQueue();
+    vowelsToggleToken += 1;
+    notesToggleToken += 1;
     const token = ++transcriptLoadToken;
     const transcriptRoot = document.getElementById("transcript-root");
     const focusWasInSegments = Boolean(
@@ -1856,6 +2091,7 @@
     if (playerDock) chromeResizeObserver.observe(playerDock);
   }
   window.addEventListener("resize", syncChromeOffsets, { passive: true });
+  window.addEventListener("beforeprint", flushAllPendingSegments);
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", syncChromeOffsets, { passive: true });
   }
