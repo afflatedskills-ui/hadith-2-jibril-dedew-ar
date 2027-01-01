@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Playwright regression check for WCAG 2.2 SC 1.4.4 Resize Text wrapping of
-lazy-loaded Arabic .visual-note badges and #shortcuts-dialog .shortcut-row items.
+lazy-loaded Arabic .visual-note badges, #shortcuts-dialog .shortcut-row items,
+and /hadith-4/ .dorar-links anchors (plus SC 2.4.4 descriptive link labels).
 
 Verifies:
 1. At 390x844 with html { font-size: 200% }:
@@ -13,6 +14,10 @@ Verifies:
    - Zero horizontal overflow on the document with visual notes enabled.
    - All 82 .visual-note rects stay within [0, viewportWidth].
    - #shortcuts-dialog has scrollWidth <= clientWidth across all 13 rows.
+3. On /hadith-4/ with html { font-size: 200% } across 390x844, 375x667, 320x568, and 1280x800:
+   - Zero horizontal overflow on the document (scrollWidth <= innerWidth).
+   - All .dorar-links a rects stay within [0, viewportWidth] and within .dorar-section.
+   - .dorar-links a elements use descriptive labels matching the header links rather than raw URLs.
 
 Usage:
   python3 tests/verify_text_resize_wrapping.py
@@ -32,6 +37,10 @@ from playwright.sync_api import sync_playwright
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_ARABIC_NOTES = 82
 EXPECTED_SHORTCUT_ROWS = 13
+EXPECTED_DORAR_LINK_LABELS = [
+    "Dorar (Bukhari 3208)",
+    "Dorar Origins (Bukhari & Muslim)",
+]
 
 
 class QuietHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
@@ -239,9 +248,109 @@ def check_scenario(browser, url: str, scenario: dict, screenshot_dir: Path | Non
         context.close()
 
 
+def check_hadith4_scenario(browser, url: str, scenario: dict, screenshot_dir: Path | None, prefix: str, failures: list[str], page_errors: list[str]):
+    name = f"hadith-4-{scenario['name']}"
+    width = scenario["width"]
+    height = scenario["height"]
+    font_size_pct = scenario.get("font_size_pct")
+
+    context = browser.new_context(
+        viewport={"width": width, "height": height},
+        reduced_motion="reduce",
+    )
+    page = context.new_page()
+    page.on("pageerror", lambda err: page_errors.append(f"[{name}] {err}"))
+    page.route("**://fonts.googleapis.com/**", lambda route: route.abort())
+    page.route("**://fonts.gstatic.com/**", lambda route: route.abort())
+
+    try:
+        page.goto(url, wait_until="domcontentloaded")
+        page.wait_for_selector(".segment-card")
+        page.wait_for_selector(".dorar-links a")
+
+        if font_size_pct is not None:
+            page.add_style_tag(content=f"html {{ font-size: {font_size_pct}% !important; }}")
+            wait_for_layout(page)
+
+        metrics = page.evaluate(
+            """() => {
+                const innerWidth = window.innerWidth;
+                const docScrollWidth = document.documentElement.scrollWidth;
+                const section = document.querySelector('.dorar-section');
+                const sectionRect = section ? section.getBoundingClientRect() : null;
+                const links = Array.from(document.querySelectorAll('.dorar-links a')).map((el, idx) => {
+                    const r = el.getBoundingClientRect();
+                    const cs = getComputedStyle(el);
+                    return {
+                        idx,
+                        text: (el.textContent || '').trim(),
+                        href: el.getAttribute('href') || '',
+                        target: el.getAttribute('target') || '',
+                        rel: el.getAttribute('rel') || '',
+                        left: r.left,
+                        right: r.right,
+                        width: r.width,
+                        overflowWrap: cs.overflowWrap,
+                    };
+                });
+                return {
+                    innerWidth,
+                    docScrollWidth,
+                    sectionLeft: sectionRect ? sectionRect.left : 0,
+                    sectionRight: sectionRect ? sectionRect.right : innerWidth,
+                    links,
+                };
+            }"""
+        )
+
+        if metrics["docScrollWidth"] > metrics["innerWidth"] + 0.5:
+            failures.append(
+                f"[{name}] page horizontal overflow on /hadith-4/: "
+                f"scrollWidth={metrics['docScrollWidth']} > innerWidth={metrics['innerWidth']}"
+            )
+
+        actual_labels = [link["text"] for link in metrics["links"]]
+        if actual_labels != EXPECTED_DORAR_LINK_LABELS:
+            failures.append(
+                f"[{name}] expected .dorar-links a labels {EXPECTED_DORAR_LINK_LABELS!r}, got {actual_labels!r}"
+            )
+
+        for link in metrics["links"]:
+            if "dorar.net/" in link["text"].lower():
+                failures.append(
+                    f"[{name}] .dorar-links a[{link['idx']}] still renders raw URL text: {link['text']!r}"
+                )
+            if link["left"] < -0.5 or link["right"] > metrics["innerWidth"] + 0.5:
+                failures.append(
+                    f"[{name}] .dorar-links a[{link['idx']}] ({link['text']!r}) clips outside [0, {metrics['innerWidth']}]: "
+                    f"left={link['left']:.1f}, right={link['right']:.1f}"
+                )
+            if link["left"] < metrics["sectionLeft"] - 0.5 or link["right"] > metrics["sectionRight"] + 0.5:
+                failures.append(
+                    f"[{name}] .dorar-links a[{link['idx']}] ({link['text']!r}) overflows .dorar-section "
+                    f"[{metrics['sectionLeft']:.1f}, {metrics['sectionRight']:.1f}]: "
+                    f"left={link['left']:.1f}, right={link['right']:.1f}"
+                )
+
+        if screenshot_dir:
+            page.evaluate(
+                """() => {
+                    const header = document.querySelector('.dorar-header');
+                    if (header) {
+                        header.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    }
+                }"""
+            )
+            wait_for_layout(page)
+            page.screenshot(path=str(screenshot_dir / f"{prefix}{name}-dorar-links.png"))
+    finally:
+        context.close()
+
+
 def run_checks(screenshot_dir: Path | None, prefix: str) -> int:
     httpd, port = start_static_server(REPO_ROOT)
     url = f"http://127.0.0.1:{port}/index.html"
+    hadith4_url = f"http://127.0.0.1:{port}/hadith-4/"
     failures: list[str] = []
     page_errors: list[str] = []
 
@@ -255,12 +364,21 @@ def run_checks(screenshot_dir: Path | None, prefix: str) -> int:
         {"name": "1280x800-desktop", "width": 1280, "height": 800, "font_size_pct": None},
     ]
 
+    hadith4_scenarios = [
+        {"name": "390x844-200pct", "width": 390, "height": 844, "font_size_pct": 200},
+        {"name": "375x667-200pct", "width": 375, "height": 667, "font_size_pct": 200},
+        {"name": "320x568-200pct", "width": 320, "height": 568, "font_size_pct": 200},
+        {"name": "1280x800-200pct", "width": 1280, "height": 800, "font_size_pct": 200},
+    ]
+
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
             try:
                 for sc in scenarios:
                     check_scenario(browser, url, sc, screenshot_dir, prefix, failures, page_errors)
+                for sc in hadith4_scenarios:
+                    check_hadith4_scenario(browser, hadith4_url, sc, screenshot_dir, prefix, failures, page_errors)
             finally:
                 browser.close()
     finally:
@@ -278,8 +396,9 @@ def run_checks(screenshot_dir: Path | None, prefix: str) -> int:
 
     print(
         f"PASSED: Verified all {EXPECTED_ARABIC_NOTES} Arabic .visual-note badges and "
-        f"{EXPECTED_SHORTCUT_ROWS} #shortcuts-dialog rows across {len(scenarios)} viewport/resize scenarios "
-        "with zero clipping and zero horizontal overflow."
+        f"{EXPECTED_SHORTCUT_ROWS} #shortcuts-dialog rows across {len(scenarios)} index.html scenarios, "
+        f"plus /hadith-4/ .dorar-links wrapping and descriptive labels across {len(hadith4_scenarios)} "
+        "200% text-resize scenarios with zero clipping and zero horizontal overflow."
     )
     return 0
 
