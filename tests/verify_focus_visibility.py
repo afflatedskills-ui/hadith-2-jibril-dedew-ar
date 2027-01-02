@@ -20,6 +20,7 @@ import functools
 import http.server
 import json
 import math
+import os
 import socketserver
 import sys
 import threading
@@ -41,9 +42,62 @@ class QuietHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def copyfile(self, source, outputfile):
+    def send_head(self):
+        path = self.translate_path(self.path)
+        if os.path.isdir(path):
+            return super().send_head()
+        ctype = self.guess_type(path)
         try:
-            super().copyfile(source, outputfile)
+            f = open(path, "rb")
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+        fs = os.fstat(f.fileno())
+        file_len = fs[6]
+        range_header = self.headers.get("Range")
+        if range_header and range_header.startswith("bytes="):
+            try:
+                spec = range_header.replace("bytes=", "").split(",")[0].strip()
+                start_s, end_s = spec.split("-")
+                start = int(start_s) if start_s else 0
+                end = int(end_s) if end_s else file_len - 1
+                end = min(end, file_len - 1)
+                if start > end or start >= file_len:
+                    f.close()
+                    self.send_error(416, "Requested Range Not Satisfiable")
+                    return None
+                self.send_response(206)
+                self.send_header("Content-type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_len}")
+                self.send_header("Content-Length", str(end - start + 1))
+                self.end_headers()
+                f.seek(start)
+                self._range_remaining = end - start + 1
+                return f
+            except Exception:
+                pass
+        self._range_remaining = None
+        self.send_response(200)
+        self.send_header("Content-type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(file_len))
+        self.end_headers()
+        return f
+
+    def copyfile(self, source, outputfile):
+        remaining = getattr(self, "_range_remaining", None)
+        try:
+            if remaining is None:
+                super().copyfile(source, outputfile)
+            else:
+                buf_size = 64 * 1024
+                while remaining > 0:
+                    chunk = source.read(min(buf_size, remaining))
+                    if not chunk:
+                        break
+                    outputfile.write(chunk)
+                    remaining -= len(chunk)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -309,10 +363,239 @@ def check_viewport(browser, url: str, width: int, height: int, screenshots_dir: 
     return summary, failures
 
 
+def position_control_above_dock(page, selector: str):
+    """Scroll the target control so its bottom sits ~18px above .player-dock, then focus it."""
+    page.evaluate(
+        """(sel) => {
+          const el = document.querySelector(sel);
+          const dock = document.querySelector('.player-dock');
+          if (!el || !dock) throw new Error('Missing element or dock for ' + sel);
+          const elRect = el.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          const targetBottom = dockRect.top - 18;
+          const delta = elRect.bottom - targetBottom;
+          window.scrollBy({ top: delta, behavior: 'auto' });
+          el.focus({ preventScroll: true });
+        }""",
+        selector,
+    )
+
+
+def inspect_cold_load_state(page) -> dict:
+    return page.evaluate(
+        """() => {
+          const el = document.activeElement;
+          const sticky = document.getElementById('sticky-controls');
+          const dock = document.querySelector('.player-dock');
+          const audio = document.getElementById('audio-el');
+          const loopBar = document.getElementById('loop-bar');
+          const alertBar = document.getElementById('player-alert');
+          const badge = document.getElementById('active-chunk-badge');
+          const activeCard = document.querySelector('.segment-card.is-active');
+          const toObj = (r) => ({
+            top: r.top,
+            bottom: r.bottom,
+            left: r.left,
+            right: r.right,
+            width: r.width,
+            height: r.height,
+          });
+          return {
+            activeTag: el ? el.tagName : null,
+            activeClass: el ? String(el.className || '') : '',
+            activeAriaLabel: el ? el.getAttribute('aria-label') : null,
+            activeCardId: activeCard ? activeCard.id : null,
+            badgeText: badge ? badge.textContent.trim() : '',
+            loopBarVisible: Boolean(loopBar && !loopBar.hidden),
+            alertVisible: Boolean(alertBar && !alertBar.hidden),
+            audioReadyState: audio ? audio.readyState : -1,
+            audioSeeking: audio ? Boolean(audio.seeking) : false,
+            audioCurrentTime: audio ? audio.currentTime : -1,
+            elRect: el ? toObj(el.getBoundingClientRect()) : null,
+            stickyRect: sticky ? toObj(sticky.getBoundingClientRect()) : null,
+            dockRect: dock ? toObj(dock.getBoundingClientRect()) : null,
+          };
+        }"""
+    )
+
+
+def check_cold_load_dock_expansion(browser, base_url: str, route_label: str, route_path: str, screenshots_dir: Path | None):
+    failures = []
+    summary = []
+    url = f"{base_url}{route_path}"
+    width, height = 1280, 800
+
+    def open_cold_page():
+        context = browser.new_context(
+            viewport={"width": width, "height": height},
+            reduced_motion="reduce",
+        )
+        page = context.new_page()
+        page.goto(url, wait_until="networkidle")
+        page.wait_for_selector("#chunk-2 .segment-loop-btn")
+        page.wait_for_timeout(100)
+        page.evaluate(
+            """() => {
+              const audio = document.getElementById('audio-el');
+              if (audio) audio.muted = true;
+            }"""
+        )
+        return context, page
+
+    def verify_no_overlap(label: str, st: dict):
+        el_rect = st["elRect"]
+        if not el_rect or el_rect["width"] * el_rect["height"] <= 0:
+            failures.append(f"[{route_label} {label}] Active element has zero area: {st}")
+            return 0.0, 0.0
+        el_area = el_rect["width"] * el_rect["height"]
+        sticky_overlap = rect_overlap_area(el_rect, st["stickyRect"])
+        dock_overlap = rect_overlap_area(el_rect, st["dockRect"])
+        sticky_pct = sticky_overlap / el_area * 100.0
+        dock_pct = dock_overlap / el_area * 100.0
+        if sticky_overlap > 0.5 or dock_overlap > 0.5:
+            failures.append(
+                f"[{route_label} {label}] Overlap sticky={sticky_pct:.1f}% dock={dock_pct:.1f}% "
+                f"on <{st['activeTag']} class={st['activeClass']!r} aria-label={st['activeAriaLabel']!r}> "
+                f"el=({el_rect['top']:.1f}..{el_rect['bottom']:.1f}) "
+                f"sticky=(0..{st['stickyRect']['bottom']:.1f}) dock=({st['dockRect']['top']:.1f}..{height})"
+            )
+        return sticky_pct, dock_pct
+
+    def wait_for_audio_settle(page):
+        page.wait_for_function(
+            """() => {
+              const a = document.getElementById('audio-el');
+              return a && a.readyState >= 1 && !a.seeking;
+            }""",
+            timeout=10000,
+        )
+        # Allow a few rAF/timeupdate ticks to verify syncUI() does not snap activeSegIdx back to 0
+        page.wait_for_timeout(350)
+
+    # Scenario 1: Cold load + Enter on #chunk-2 .segment-loop-btn
+    ctx, page = open_cold_page()
+    try:
+        pre = inspect_cold_load_state(page)
+        if pre["audioReadyState"] != 0:
+            failures.append(f"[{route_label} enter-chunk-2-loop] Expected cold-load readyState=0, got {pre['audioReadyState']}")
+        position_control_above_dock(page, "#chunk-2 .segment-loop-btn")
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => !document.getElementById('loop-bar').hidden", timeout=5000)
+        wait_for_audio_settle(page)
+        st = inspect_cold_load_state(page)
+        sticky_pct, dock_pct = verify_no_overlap("enter-chunk-2-loop", st)
+        if st["activeCardId"] != "chunk-2" or not st["badgeText"].startswith("Chunk 3 /"):
+            failures.append(
+                f"[{route_label} enter-chunk-2-loop] Active chunk drifted: card={st['activeCardId']!r} badge={st['badgeText']!r}"
+            )
+        if screenshots_dir is not None:
+            page.screenshot(path=str(screenshots_dir / f"cold_load_{route_label}_enter_chunk2.png"), full_page=False)
+        summary.append({
+            "route": route_label,
+            "scenario": "enter-chunk-2-loop",
+            "activeCardId": st["activeCardId"],
+            "badgeText": st["badgeText"],
+            "stickyOverlapPct": round(sticky_pct, 1),
+            "dockOverlapPct": round(dock_pct, 1),
+        })
+    finally:
+        ctx.close()
+
+    # Scenario 2: Cold load + R on #chunk-1 .segment-play-btn
+    ctx, page = open_cold_page()
+    try:
+        pre = inspect_cold_load_state(page)
+        if pre["audioReadyState"] != 0:
+            failures.append(f"[{route_label} key-r-chunk-1-play] Expected cold-load readyState=0, got {pre['audioReadyState']}")
+        position_control_above_dock(page, "#chunk-1 .segment-play-btn")
+        page.keyboard.press("r")
+        page.wait_for_function("() => !document.getElementById('loop-bar').hidden", timeout=5000)
+        wait_for_audio_settle(page)
+        st = inspect_cold_load_state(page)
+        sticky_pct, dock_pct = verify_no_overlap("key-r-chunk-1-play", st)
+        if st["activeCardId"] != "chunk-0" or not st["badgeText"].startswith("Chunk 1 /"):
+            failures.append(
+                f"[{route_label} key-r-chunk-1-play] Active chunk drifted: card={st['activeCardId']!r} badge={st['badgeText']!r}"
+            )
+        summary.append({
+            "route": route_label,
+            "scenario": "key-r-chunk-1-play",
+            "activeCardId": st["activeCardId"],
+            "badgeText": st["badgeText"],
+            "stickyOverlapPct": round(sticky_pct, 1),
+            "dockOverlapPct": round(dock_pct, 1),
+        })
+    finally:
+        ctx.close()
+
+    # Scenario 3: Cold load + Auto-scroll off + Enter on #chunk-2 .segment-loop-btn
+    ctx, page = open_cold_page()
+    try:
+        page.click("#toggle-autoscroll")
+        page.wait_for_function(
+            "() => document.getElementById('toggle-autoscroll').getAttribute('aria-pressed') === 'false'",
+            timeout=5000,
+        )
+        pre = inspect_cold_load_state(page)
+        if pre["audioReadyState"] != 0:
+            failures.append(f"[{route_label} autoscroll-off-loop] Expected cold-load readyState=0, got {pre['audioReadyState']}")
+        position_control_above_dock(page, "#chunk-2 .segment-loop-btn")
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => !document.getElementById('loop-bar').hidden", timeout=5000)
+        wait_for_audio_settle(page)
+        st = inspect_cold_load_state(page)
+        sticky_pct, dock_pct = verify_no_overlap("autoscroll-off-loop", st)
+        if st["activeCardId"] != "chunk-2" or not st["badgeText"].startswith("Chunk 3 /"):
+            failures.append(
+                f"[{route_label} autoscroll-off-loop] Active chunk drifted: card={st['activeCardId']!r} badge={st['badgeText']!r}"
+            )
+        summary.append({
+            "route": route_label,
+            "scenario": "autoscroll-off-loop",
+            "activeCardId": st["activeCardId"],
+            "badgeText": st["badgeText"],
+            "stickyOverlapPct": round(sticky_pct, 1),
+            "dockOverlapPct": round(dock_pct, 1),
+        })
+    finally:
+        ctx.close()
+
+    # Scenario 4: Trigger #player-alert via mocked failed transcript-vowels.json fetch
+    ctx, page = open_cold_page()
+    try:
+        page.route(
+            "**/data/transcript-vowels.json",
+            lambda route: route.fulfill(status=500, content_type="text/plain", body="Internal Server Error"),
+        )
+        position_control_above_dock(page, "#chunk-1 .segment-play-btn")
+        page.keyboard.press("v")
+        page.wait_for_function("() => !document.getElementById('player-alert').hidden", timeout=5000)
+        page.wait_for_timeout(100)
+        st = inspect_cold_load_state(page)
+        sticky_pct, dock_pct = verify_no_overlap("player-alert-vowels-failure", st)
+        if not st["alertVisible"]:
+            failures.append(f"[{route_label} player-alert-vowels-failure] Expected #player-alert to be visible")
+        if screenshots_dir is not None and route_label == "root":
+            page.screenshot(path=str(screenshots_dir / "cold_load_root_player_alert.png"), full_page=False)
+        summary.append({
+            "route": route_label,
+            "scenario": "player-alert-vowels-failure",
+            "alertVisible": st["alertVisible"],
+            "stickyOverlapPct": round(sticky_pct, 1),
+            "dockOverlapPct": round(dock_pct, 1),
+        })
+    finally:
+        ctx.close()
+
+    return summary, failures
+
+
 def run_suite(screenshots_dir: Path | None = None) -> int:
     httpd, port = start_static_server(REPO_ROOT)
-    url = f"http://127.0.0.1:{port}/index.html"
+    base_url = f"http://127.0.0.1:{port}"
+    url = f"{base_url}/index.html"
     all_summaries = []
+    cold_load_summaries = []
     all_failures = []
 
     try:
@@ -325,12 +608,21 @@ def run_suite(screenshots_dir: Path | None = None) -> int:
                 summary, failures = check_viewport(browser, url, width, height, screenshots_dir)
                 all_summaries.extend(summary)
                 all_failures.extend(failures)
+
+            for route_label, route_path in (("root", "/"), ("hadith-4", "/hadith-4/")):
+                cl_summary, cl_failures = check_cold_load_dock_expansion(
+                    browser, base_url, route_label, route_path, screenshots_dir
+                )
+                cold_load_summaries.extend(cl_summary)
+                all_failures.extend(cl_failures)
+
             browser.close()
     finally:
         httpd.shutdown()
         httpd.server_close()
 
     print("FOCUS_VISIBILITY_SUMMARY=" + json.dumps(all_summaries, indent=2))
+    print("COLD_LOAD_DOCK_EXPANSION_SUMMARY=" + json.dumps(cold_load_summaries, indent=2))
     if all_failures:
         print("FOCUS_VISIBILITY_FAILURES:")
         for f in all_failures:
