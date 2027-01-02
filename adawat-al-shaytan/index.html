@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ar" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0f6b5e">
+  <title>عداوة الشيطان (الجزء الأول) — الشيخ محمد الحسن الددو | AR · BM · EN</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f6b5e'/%3E%3Cpath d='M24 18v28l22-14z' fill='%23ffffff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Naskh+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="adawat.css">
+  <link rel="preload" href="data/passages.json" as="fetch" crossorigin>
+</head>
+<body>
+  <a href="#transcript-root" class="skip-link visually-hidden" lang="en">Skip to transcript</a>
+
+  <header class="site-header" lang="en">
+    <div class="header-inner">
+      <div class="title-block">
+        <nav class="hadith-switcher" aria-label="Switch lecture or hadith" lang="en">
+          <a class="hadith-nav-pill" href="../">Hadith 2 · Hadith Jibril</a>
+          <a class="hadith-nav-pill" href="../hadith-4/">Hadith 4 · Matn Only</a>
+          <a class="hadith-nav-pill" href="./" aria-current="page">Adawat al-Shaytan · عداوة الشيطان</a>
+        </nav>
+        <p class="eyebrow">Topical Lecture · Part 1 Audio (00:00 – 40:36) · Interleaved AR / BM / EN</p>
+        <h1 lang="ar" dir="rtl">عداوة الشيطان (الجزء الأول) — نص مشكول على الصوت وترجمة ملايوية وإنجليزية</h1>
+        <p class="subtitle">
+          <span lang="ar" dir="rtl">الشيخ محمد الحسن الددو الشنقيطي</span>
+          <span aria-hidden="true">·</span>
+          <a href="https://www.dedewnet.com/index.php/component/elmedia/?view=media&id=895" target="_blank" rel="noopener noreferrer">Dedewnet Audio (ID 895)</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://dedewnet.com/index.php/dawa-akida/dawa-w/478.html" target="_blank" rel="noopener noreferrer">Dedewnet Text (478)</a>
+        </p>
+      </div>
+    </div>
+  </header>
+
+  <div class="sticky-controls" id="sticky-controls" lang="en" role="region" aria-label="Transcript controls and passage timings">
+    <div class="sticky-controls-inner">
+      <div class="controls-toolbar" role="group" aria-label="Display and playback options">
+        <button type="button" class="chip" id="toggle-vowels" aria-pressed="true" title="Toggle audio-grounded full Arabic vowels (V)">Vowels: Full (Audio)</button>
+        <button type="button" class="chip" id="toggle-bm" aria-pressed="true" title="Show or hide Bahasa Melayu translation">Bahasa Melayu</button>
+        <button type="button" class="chip" id="toggle-en" aria-pressed="true" title="Show or hide English translation">English</button>
+        <button type="button" class="chip" id="toggle-autoscroll" aria-pressed="true">Auto-scroll</button>
+        <button type="button" class="chip" id="toggle-loop" aria-pressed="false" title="Endlessly loop the current passage (R)">Loop passage</button>
+        <button type="button" class="chip" id="toggle-theme" aria-label="Switch color theme">Theme: Auto</button>
+      </div>
+
+      <nav class="chunk-strip" id="chunk-nav" aria-label="Jump to passage">
+        <!-- Populated by adawat.js -->
+      </nav>
+    </div>
+  </div>
+
+  <main id="transcript-root" tabindex="-1">
+    <p class="hint-banner" id="hint-banner" lang="en">
+      Tap any passage timestamp to jump the audio there. Arabic harakat are grounded directly in Shaykh al-Dedew's audio pronunciation (using <code>dedewnet.com/478.html</code> as textual foundation), interleaved with Bahasa Melayu and English.
+    </p>
+
+    <details class="audit-card" id="audit-card" lang="en">
+      <summary class="audit-summary">
+        <span class="audit-badge">Ground-Truth Audit</span>
+        <span>Audio (<code>c-c-90.mp3</code>, 40:36) vs. Text (<code>478.html</code>) — Partial Match (~80%, Part 1) &amp; Verbatim Notes</span>
+      </summary>
+      <div class="audit-body" id="audit-body">
+        <!-- Populated by adawat.js -->
+      </div>
+    </details>
+
+    <div id="passages-container" class="passages-list" aria-live="off">
+      <div class="loading-state" lang="en">Loading interleaved transcript…</div>
+    </div>
+
+    <section class="refs-section" id="refs-section" lang="en" hidden>
+      <h2>Quran &amp; Hadith References</h2>
+      <div id="refs-body" class="refs-body"></div>
+    </section>
+  </main>
+
+  <footer class="player-dock" lang="en" aria-label="Audio player">
+    <audio id="audio-el" preload="metadata" playsinline src="audio/c-c-90.mp3"></audio>
+
+    <div class="player-inner">
+      <div class="loop-bar" id="loop-bar" hidden>
+        <div class="loop-bar-info">
+          <span class="loop-bar-icon" aria-hidden="true">↻</span>
+          <span class="loop-bar-text" id="loop-bar-text">Looping passage</span>
+        </div>
+        <div class="loop-bar-actions">
+          <button type="button" class="loop-bar-btn loop-bar-clear" id="btn-loop-clear">Clear</button>
+        </div>
+      </div>
+
+      <div class="progress-row">
+        <span class="time-label" id="time-current">00:00</span>
+        <label for="seek-slider" class="visually-hidden">Seek audio position</label>
+        <input id="seek-slider" class="seek-slider" type="range" min="0" max="2436" step="0.5" value="0" aria-label="Audio playback position">
+        <span class="time-label" id="time-total">40:36</span>
+      </div>
+
+      <div class="transport-row">
+        <div class="chunk-meta">
+          <span class="chunk-badge" id="active-passage-badge">Passage 1</span>
+          <span class="active-word-preview" id="active-passage-title">Loading…</span>
+        </div>
+
+        <div class="transport-buttons">
+          <button type="button" class="transport-btn" id="btn-prev" aria-label="Previous passage" title="Previous passage (P)">⏮</button>
+          <button type="button" class="transport-btn" id="btn-back10" aria-label="Rewind 10 seconds" title="Rewind 10s (J)">-10s</button>
+          <button type="button" class="transport-btn play-btn" id="btn-play" aria-label="Play" title="Play / Pause (Space)">▶</button>
+          <button type="button" class="transport-btn" id="btn-fwd10" aria-label="Forward 10 seconds" title="Forward 10s (L)">+10s</button>
+          <button type="button" class="transport-btn" id="btn-next" aria-label="Next passage" title="Next passage (N)">⏭</button>
+          <button type="button" class="transport-btn speed-btn" id="btn-speed" aria-label="Playback speed" title="Change playback speed">1× </button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="adawat.js" defer></script>
+</body>
+</html>
