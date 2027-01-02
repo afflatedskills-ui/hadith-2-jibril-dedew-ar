@@ -2,12 +2,13 @@
 """
 Playwright regression check for WCAG 2.2 SC 2.4.11 Focus Not Obscured (Minimum).
 
-Verifies that `--sticky-height` and `--dock-height` stay synced to the live
-rendered heights of `#sticky-controls` and `.player-dock` across desktop and
-mobile viewports (with `.loop-bar` both hidden and active), and that 0% of
-every focused transcript link, chunk play button, chunk loop button, and quote
-loop button overlaps `#sticky-controls` or `.player-dock` during forward (`Tab`)
-and reverse (`Shift+Tab`) keyboard navigation.
+Verifies that computed `html` `scroll-padding-top`, `html` `scroll-padding-bottom`,
+and `body` `padding-bottom` stay synced to the live rendered heights of
+`#sticky-controls` and `.player-dock` across desktop and mobile viewports
+(with `.loop-bar` both hidden and active), and that 0% of every focused
+transcript link, chunk play button, chunk loop button, and quote loop button
+overlaps `#sticky-controls` or `.player-dock` during forward (`Tab`) and
+reverse (`Shift+Tab`) keyboard navigation.
 
 Usage:
   python3 tests/verify_focus_visibility.py
@@ -75,6 +76,7 @@ def inspect_focus_state(page) -> dict:
           const dock = document.querySelector('.player-dock');
           const root = document.documentElement;
           const rootStyle = getComputedStyle(root);
+          const bodyStyle = getComputedStyle(document.body);
           const toObj = (r) => ({
             top: r.top,
             bottom: r.bottom,
@@ -95,10 +97,10 @@ def inspect_focus_state(page) -> dict:
             elRect: el ? toObj(el.getBoundingClientRect()) : null,
             stickyRect: sticky ? toObj(sticky.getBoundingClientRect()) : null,
             dockRect: dock ? toObj(dock.getBoundingClientRect()) : null,
-            inlineStickyHeight: root.style.getPropertyValue('--sticky-height').trim(),
-            inlineDockHeight: root.style.getPropertyValue('--dock-height').trim(),
+            rootFontSize: parseFloat(rootStyle.fontSize) || 16,
             scrollPaddingTop: parseFloat(rootStyle.scrollPaddingTop),
             scrollPaddingBottom: parseFloat(rootStyle.scrollPaddingBottom),
+            bodyPaddingBottom: parseFloat(bodyStyle.paddingBottom),
             scrollY: window.scrollY,
           };
         }"""
@@ -153,17 +155,23 @@ def check_viewport(browser, url: str, width: int, height: int, screenshots_dir: 
             )
             page.wait_for_timeout(100)
 
-        # Verify custom properties match live rendered heights
+        # Verify computed scroll-padding and body padding match live rendered heights
         state = inspect_focus_state(page)
-        expected_sticky = f"{math.ceil(state['stickyRect']['height'])}px"
-        expected_dock = f"{math.ceil(state['dockRect']['height'])}px"
-        if state["inlineStickyHeight"] != expected_sticky:
+        rem = state["rootFontSize"]
+        expected_scroll_pad_top = math.ceil(state["stickyRect"]["height"]) + 0.75 * rem
+        expected_scroll_pad_bottom = math.ceil(state["dockRect"]["height"]) + 1.0 * rem
+        expected_body_pad_bottom = math.ceil(state["dockRect"]["height"]) + 1.5 * rem
+        if abs(state["scrollPaddingTop"] - expected_scroll_pad_top) > 1.5:
             failures.append(
-                f"[{width}x{height} {mode_label}] --sticky-height={state['inlineStickyHeight']!r}, expected {expected_sticky!r}"
+                f"[{width}x{height} {mode_label}] scroll-padding-top={state['scrollPaddingTop']:.1f}px, expected {expected_scroll_pad_top:.1f}px"
             )
-        if state["inlineDockHeight"] != expected_dock:
+        if abs(state["scrollPaddingBottom"] - expected_scroll_pad_bottom) > 1.5:
             failures.append(
-                f"[{width}x{height} {mode_label}] --dock-height={state['inlineDockHeight']!r}, expected {expected_dock!r}"
+                f"[{width}x{height} {mode_label}] scroll-padding-bottom={state['scrollPaddingBottom']:.1f}px, expected {expected_scroll_pad_bottom:.1f}px"
+            )
+        if abs(state["bodyPaddingBottom"] - expected_body_pad_bottom) > 1.5:
+            failures.append(
+                f"[{width}x{height} {mode_label}] body padding-bottom={state['bodyPaddingBottom']:.1f}px, expected {expected_body_pad_bottom:.1f}px"
             )
 
         # Verify scroll-padding exceeds actual bar heights
