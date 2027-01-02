@@ -20,6 +20,7 @@ import functools
 import http.server
 import json
 import math
+import os
 import socketserver
 import sys
 import threading
@@ -41,9 +42,62 @@ class QuietHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def copyfile(self, source, outputfile):
+    def send_head(self):
+        path = self.translate_path(self.path)
+        if os.path.isdir(path):
+            return super().send_head()
+        ctype = self.guess_type(path)
         try:
-            super().copyfile(source, outputfile)
+            f = open(path, "rb")
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+        fs = os.fstat(f.fileno())
+        file_len = fs[6]
+        range_header = self.headers.get("Range")
+        if range_header and range_header.startswith("bytes="):
+            try:
+                spec = range_header.replace("bytes=", "").split(",")[0].strip()
+                start_s, end_s = spec.split("-")
+                start = int(start_s) if start_s else 0
+                end = int(end_s) if end_s else file_len - 1
+                end = min(end, file_len - 1)
+                if start > end or start >= file_len:
+                    f.close()
+                    self.send_error(416, "Requested Range Not Satisfiable")
+                    return None
+                self.send_response(206)
+                self.send_header("Content-type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_len}")
+                self.send_header("Content-Length", str(end - start + 1))
+                self.end_headers()
+                f.seek(start)
+                self._range_remaining = end - start + 1
+                return f
+            except Exception:
+                pass
+        self._range_remaining = None
+        self.send_response(200)
+        self.send_header("Content-type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(file_len))
+        self.end_headers()
+        return f
+
+    def copyfile(self, source, outputfile):
+        remaining = getattr(self, "_range_remaining", None)
+        try:
+            if remaining is None:
+                super().copyfile(source, outputfile)
+            else:
+                buf_size = 64 * 1024
+                while remaining > 0:
+                    chunk = source.read(min(buf_size, remaining))
+                    if not chunk:
+                        break
+                    outputfile.write(chunk)
+                    remaining -= len(chunk)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -116,6 +170,8 @@ def check_viewport(browser, url: str, width: int, height: int, screenshots_dir: 
         reduced_motion="reduce",
     )
     page = context.new_page()
+    page.route("**://fonts.googleapis.com/**", lambda route: route.abort())
+    page.route("**://fonts.gstatic.com/**", lambda route: route.abort())
     page.goto(url, wait_until="networkidle")
     page.wait_for_selector(".segment-play-btn")
     page.wait_for_timeout(100)
@@ -309,10 +365,273 @@ def check_viewport(browser, url: str, width: int, height: int, screenshots_dir: 
     return summary, failures
 
 
+def setup_cold_load_page(browser, url: str, width: int = 1280, height: int = 800, fail_vowels: bool = False):
+    context = browser.new_context(
+        viewport={"width": width, "height": height},
+        reduced_motion="reduce",
+    )
+    page = context.new_page()
+    page.route("**://fonts.googleapis.com/**", lambda route: route.abort())
+    page.route("**://fonts.gstatic.com/**", lambda route: route.abort())
+    if fail_vowels:
+        page.route(
+            "**/transcript-vowels.json",
+            lambda route: route.fulfill(status=500, content_type="text/plain", body="Simulated failure"),
+        )
+    page.goto(url, wait_until="networkidle")
+    page.wait_for_selector("#chunk-2 .segment-loop-btn")
+    page.wait_for_timeout(100)
+    page.evaluate("() => { const a = document.getElementById('audio-el'); if (a) a.muted = true; }")
+    return context, page
+
+
+def position_and_focus_near_dock(page, selector: str):
+    page.evaluate(
+        """(sel) => {
+          const el = document.querySelector(sel);
+          const dock = document.querySelector('.player-dock');
+          if (!el || !dock) throw new Error('Missing element for ' + sel);
+          const rect = el.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          const targetBottom = dockRect.top - 18;
+          const nextScrollY = Math.max(0, Math.round(window.scrollY + (rect.bottom - targetBottom)));
+          window.scrollTo({ top: nextScrollY, behavior: 'auto' });
+          el.focus({ preventScroll: true });
+        }""",
+        selector,
+    )
+    page.wait_for_timeout(50)
+
+
+def wait_for_cold_seek_settle(page):
+    page.wait_for_function(
+        """() => {
+          const a = document.getElementById('audio-el');
+          return Boolean(a && a.readyState >= 1 && !a.seeking);
+        }""",
+        timeout=5000,
+    )
+    page.wait_for_timeout(300)
+    page.evaluate("() => { const a = document.getElementById('audio-el'); if (a && !a.paused) a.pause(); }")
+    page.wait_for_timeout(100)
+
+
+def assert_focused_control_visible(
+    page,
+    route_label: str,
+    scenario: str,
+    expected_selector: str,
+    expected_chunk_id: str | None,
+    expect_loop_bar: bool = False,
+    expect_alert: bool = False,
+    viewport_height: int = 800,
+) -> tuple[dict, list[str]]:
+    failures = []
+    st = page.evaluate(
+        """(sel) => {
+          const el = document.activeElement;
+          const expectedEl = document.querySelector(sel);
+          const sticky = document.getElementById('sticky-controls');
+          const dock = document.querySelector('.player-dock');
+          const loopBar = document.getElementById('loop-bar');
+          const alertEl = document.getElementById('player-alert');
+          const activeSeg = document.querySelector('.segment-card.is-active');
+          const badge = document.getElementById('active-chunk-badge');
+          const audio = document.getElementById('audio-el');
+          const toObj = (r) => ({
+            top: r.top,
+            bottom: r.bottom,
+            left: r.left,
+            right: r.right,
+            width: r.width,
+            height: r.height,
+          });
+          return {
+            matchesExpected: el === expectedEl,
+            activeTag: el ? el.tagName : null,
+            activeClass: el ? String(el.className || '') : '',
+            activeSegId: activeSeg ? activeSeg.id : null,
+            badgeText: badge ? badge.textContent.trim() : '',
+            loopBarVisible: Boolean(loopBar && !loopBar.hidden),
+            alertVisible: Boolean(alertEl && !alertEl.hidden),
+            audioReadyState: audio ? audio.readyState : -1,
+            audioCurrentTime: audio ? audio.currentTime : -1,
+            elRect: el ? toObj(el.getBoundingClientRect()) : null,
+            stickyRect: sticky ? toObj(sticky.getBoundingClientRect()) : null,
+            dockRect: dock ? toObj(dock.getBoundingClientRect()) : null,
+          };
+        }""",
+        expected_selector,
+    )
+
+    if not st["matchesExpected"]:
+        failures.append(
+            f"[{route_label} {scenario}] Focus moved away from {expected_selector} "
+            f"(active=<{st['activeTag']} class={st['activeClass']!r}>)"
+        )
+    if expect_loop_bar and not st["loopBarVisible"]:
+        failures.append(f"[{route_label} {scenario}] Expected #loop-bar to be visible")
+    if expect_alert and not st["alertVisible"]:
+        failures.append(f"[{route_label} {scenario}] Expected #player-alert to be visible")
+    if expected_chunk_id and st["activeSegId"] != expected_chunk_id:
+        failures.append(
+            f"[{route_label} {scenario}] Expected active chunk {expected_chunk_id}, "
+            f"got {st['activeSegId']!r} (badge={st['badgeText']!r}, currentTime={st['audioCurrentTime']:.2f})"
+        )
+
+    el_rect = st["elRect"]
+    sticky_rect = st["stickyRect"]
+    dock_rect = st["dockRect"]
+    sticky_overlap = 0.0
+    dock_overlap = 0.0
+    if not el_rect or el_rect["width"] <= 0 or el_rect["height"] <= 0:
+        failures.append(f"[{route_label} {scenario}] Active element has empty bounding rect")
+    else:
+        el_area = el_rect["width"] * el_rect["height"]
+        sticky_overlap = rect_overlap_area(el_rect, sticky_rect)
+        dock_overlap = rect_overlap_area(el_rect, dock_rect)
+        if sticky_overlap > 0.5 or dock_overlap > 0.5:
+            pct = max(sticky_overlap, dock_overlap) / el_area * 100.0
+            failures.append(
+                f"[{route_label} {scenario}] Overlap {pct:.1f}% on {expected_selector} "
+                f"el=({el_rect['top']:.1f}..{el_rect['bottom']:.1f}) "
+                f"sticky=(0..{sticky_rect['bottom']:.1f}) dock=({dock_rect['top']:.1f}..{viewport_height})"
+            )
+        if el_rect["top"] < 0 or el_rect["bottom"] > viewport_height:
+            failures.append(
+                f"[{route_label} {scenario}] Active element {expected_selector} scrolled outside viewport "
+                f"el=({el_rect['top']:.1f}..{el_rect['bottom']:.1f}) vh={viewport_height}"
+            )
+
+    record = {
+        "route": route_label,
+        "scenario": scenario,
+        "activeSegId": st["activeSegId"],
+        "loopBarVisible": st["loopBarVisible"],
+        "alertVisible": st["alertVisible"],
+        "stickyOverlap": round(sticky_overlap, 2),
+        "dockOverlap": round(dock_overlap, 2),
+        "elTop": round(el_rect["top"], 1) if el_rect else None,
+        "elBottom": round(el_rect["bottom"], 1) if el_rect else None,
+        "dockTop": round(dock_rect["top"], 1) if dock_rect else None,
+    }
+    return record, failures
+
+
+def check_cold_load_dock_expansion(
+    browser,
+    base_url: str,
+    route_label: str,
+    route_path: str,
+    route_slug: str,
+    screenshots_dir: Path | None,
+):
+    failures = []
+    summary = []
+    url = f"{base_url}{route_path}"
+
+    # 1. Press Enter on #chunk-2 .segment-loop-btn on cold load
+    ctx, page = setup_cold_load_page(browser, url)
+    try:
+        if page.evaluate("() => document.getElementById('audio-el').readyState") != 0:
+            failures.append(f"[{route_label} enter_chunk2_loop] Expected preload='none' cold load readyState === 0")
+        position_and_focus_near_dock(page, "#chunk-2 .segment-loop-btn")
+        page.keyboard.press("Enter")
+        wait_for_cold_seek_settle(page)
+        rec, errs = assert_focused_control_visible(
+            page,
+            route_label,
+            "enter_chunk2_loop",
+            "#chunk-2 .segment-loop-btn",
+            expected_chunk_id="chunk-2",
+            expect_loop_bar=True,
+        )
+        summary.append(rec)
+        failures.extend(errs)
+        if screenshots_dir is not None:
+            page.screenshot(path=str(screenshots_dir / f"cold_load_enter_chunk2_loop_{route_slug}.png"), full_page=False)
+    finally:
+        ctx.close()
+
+    # 2. Press R on #chunk-1 .segment-play-btn on cold load
+    ctx, page = setup_cold_load_page(browser, url)
+    try:
+        if page.evaluate("() => document.getElementById('audio-el').readyState") != 0:
+            failures.append(f"[{route_label} key_r_chunk1_play] Expected preload='none' cold load readyState === 0")
+        position_and_focus_near_dock(page, "#chunk-1 .segment-play-btn")
+        page.keyboard.press("r")
+        wait_for_cold_seek_settle(page)
+        rec, errs = assert_focused_control_visible(
+            page,
+            route_label,
+            "key_r_chunk1_play",
+            "#chunk-1 .segment-play-btn",
+            expected_chunk_id="chunk-0",
+            expect_loop_bar=True,
+        )
+        summary.append(rec)
+        failures.extend(errs)
+    finally:
+        ctx.close()
+
+    # 3. Activate loop with Auto-scroll off on cold load
+    ctx, page = setup_cold_load_page(browser, url)
+    try:
+        page.click("#toggle-autoscroll")
+        if page.get_attribute("#toggle-autoscroll", "aria-pressed") != "false":
+            failures.append(f"[{route_label} autoscroll_off_chunk2_loop] Failed to disable Auto-scroll")
+        if page.evaluate("() => document.getElementById('audio-el').readyState") != 0:
+            failures.append(f"[{route_label} autoscroll_off_chunk2_loop] Expected preload='none' cold load readyState === 0")
+        position_and_focus_near_dock(page, "#chunk-2 .segment-loop-btn")
+        page.keyboard.press("Enter")
+        wait_for_cold_seek_settle(page)
+        rec, errs = assert_focused_control_visible(
+            page,
+            route_label,
+            "autoscroll_off_chunk2_loop",
+            "#chunk-2 .segment-loop-btn",
+            expected_chunk_id="chunk-2",
+            expect_loop_bar=True,
+        )
+        summary.append(rec)
+        failures.extend(errs)
+    finally:
+        ctx.close()
+
+    # 4. Trigger #player-alert via mocked failed transcript-vowels.json fetch
+    ctx, page = setup_cold_load_page(browser, url, fail_vowels=True)
+    try:
+        position_and_focus_near_dock(page, "#chunk-2 .segment-loop-btn")
+        page.keyboard.press("v")
+        page.wait_for_function(
+            "() => { const el = document.getElementById('player-alert'); return Boolean(el && !el.hidden); }",
+            timeout=5000,
+        )
+        page.wait_for_timeout(150)
+        rec, errs = assert_focused_control_visible(
+            page,
+            route_label,
+            "player_alert_vowels_failure",
+            "#chunk-2 .segment-loop-btn",
+            expected_chunk_id=None,
+            expect_alert=True,
+        )
+        summary.append(rec)
+        failures.extend(errs)
+        if screenshots_dir is not None:
+            page.screenshot(path=str(screenshots_dir / f"cold_load_player_alert_{route_slug}.png"), full_page=False)
+    finally:
+        ctx.close()
+
+    return summary, failures
+
+
 def run_suite(screenshots_dir: Path | None = None) -> int:
     httpd, port = start_static_server(REPO_ROOT)
-    url = f"http://127.0.0.1:{port}/index.html"
+    base_url = f"http://127.0.0.1:{port}"
+    url = f"{base_url}/index.html"
     all_summaries = []
+    cold_load_summaries = []
     all_failures = []
 
     try:
@@ -325,12 +644,24 @@ def run_suite(screenshots_dir: Path | None = None) -> int:
                 summary, failures = check_viewport(browser, url, width, height, screenshots_dir)
                 all_summaries.extend(summary)
                 all_failures.extend(failures)
+
+            for route_label, route_path, route_slug in (
+                ("/", "/index.html", "root"),
+                ("/hadith-4/", "/hadith-4/index.html", "hadith4"),
+            ):
+                summary, failures = check_cold_load_dock_expansion(
+                    browser, base_url, route_label, route_path, route_slug, screenshots_dir
+                )
+                cold_load_summaries.extend(summary)
+                all_failures.extend(failures)
+
             browser.close()
     finally:
         httpd.shutdown()
         httpd.server_close()
 
     print("FOCUS_VISIBILITY_SUMMARY=" + json.dumps(all_summaries, indent=2))
+    print("COLD_LOAD_FOCUS_SUMMARY=" + json.dumps(cold_load_summaries, indent=2))
     if all_failures:
         print("FOCUS_VISIBILITY_FAILURES:")
         for f in all_failures:
