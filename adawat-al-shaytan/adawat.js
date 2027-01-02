@@ -19,8 +19,6 @@
   const activeTitle = document.getElementById('active-passage-title');
 
   const toggleVowels = document.getElementById('toggle-vowels');
-  const toggleBm = document.getElementById('toggle-bm');
-  const toggleEn = document.getElementById('toggle-en');
   const toggleAutoscroll = document.getElementById('toggle-autoscroll');
   const toggleLoop = document.getElementById('toggle-loop');
   const toggleTheme = document.getElementById('toggle-theme');
@@ -140,15 +138,7 @@
           <p class="lang-text-ar" lang="ar" dir="rtl">${formatArabicHtml(p.arabic)}</p>
         </div>
 
-        <div class="lang-block lang-block-bm" lang="ms">
-          <span class="lang-label" lang="en">Bahasa Melayu</span>
-          <p class="lang-text-bm">${escapeHtml(p.malay)}</p>
-        </div>
 
-        <div class="lang-block lang-block-en" lang="en">
-          <span class="lang-label">English</span>
-          <p class="lang-text-en">${escapeHtml(p.english)}</p>
-        </div>
       `;
       container.appendChild(card);
     });
@@ -233,17 +223,7 @@
     refreshArabicOnly();
   });
 
-  toggleBm.addEventListener('click', () => {
-    const next = toggleBm.getAttribute('aria-pressed') !== 'true';
-    toggleBm.setAttribute('aria-pressed', String(next));
-    document.body.classList.toggle('hide-bm', !next);
-  });
 
-  toggleEn.addEventListener('click', () => {
-    const next = toggleEn.getAttribute('aria-pressed') !== 'true';
-    toggleEn.setAttribute('aria-pressed', String(next));
-    document.body.classList.toggle('hide-en', !next);
-  });
 
   toggleAutoscroll.addEventListener('click', () => {
     autoScroll = !autoScroll;
