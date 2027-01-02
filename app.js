@@ -77,10 +77,12 @@
   let lastScrollPaddingTop = "";
   let lastScrollPaddingBottom = "";
   let lastBodyPaddingBottom = "";
+  let lastDockHeight = 0;
   let isTopUnpinned = false;
   let isBottomUnpinned = false;
   let lastLoopWrapAt = 0;
   let pendingSeekHandler = null;
+  let pendingSeekedHandler = null;
   let pendingSeekTarget = null;
   let pendingSeekToken = 0;
   let lastRequestedSeekSec = null;
@@ -177,6 +179,37 @@
     return Math.max(0, Math.ceil(measuredStickyHeight - extraWrappedHeight));
   }
 
+  function ensureActiveElementUncovered() {
+    if (!playerDock || !isPinnedElement(playerDock)) return;
+    if (shortcutsDialog && shortcutsDialog.open) return;
+
+    const activeEl = document.activeElement;
+    if (!activeEl || activeEl === document.body || activeEl === document.documentElement) return;
+    if (!isVisibleFocusable(activeEl)) return;
+    if (playerDock.contains(activeEl)) return;
+    if (stickyControls && stickyControls.contains(activeEl)) return;
+    if (shortcutsDialog && shortcutsDialog.contains(activeEl)) return;
+
+    const elRect = activeEl.getBoundingClientRect();
+    const dockRect = playerDock.getBoundingClientRect();
+    if (elRect.width <= 0 || elRect.height <= 0 || dockRect.height <= 0) return;
+
+    const viewportHeight = getViewportHeight();
+    const bottomClear = dockRect.top - 16;
+    if (elRect.bottom > bottomClear && elRect.top < viewportHeight) {
+      let delta = Math.ceil(elRect.bottom - bottomClear);
+      const topClear =
+        stickyControls && isPinnedElement(stickyControls)
+          ? Math.ceil(stickyControls.getBoundingClientRect().bottom)
+          : 0;
+      const maxDelta = Math.max(0, Math.floor(elRect.top - topClear));
+      delta = Math.min(delta, maxDelta);
+      if (delta > 0) {
+        window.scrollBy({ top: delta, behavior: scrollBehavior() });
+      }
+    }
+  }
+
   function syncChromeOffsets() {
     if (chromeOffsetRafId !== null) {
       cancelAnimationFrame(chromeOffsetRafId);
@@ -250,6 +283,9 @@
       rootStyle.scrollPaddingBottom = nextScrollPaddingBottom;
     }
 
+    const prevDockHeight = lastDockHeight;
+    lastDockHeight = dockHeight;
+
     const nextBodyPaddingBottom = isBottomUnpinned
       ? ""
       : dockHeight > 0
@@ -258,6 +294,10 @@
     if (nextBodyPaddingBottom !== lastBodyPaddingBottom) {
       lastBodyPaddingBottom = nextBodyPaddingBottom;
       bodyStyle.paddingBottom = nextBodyPaddingBottom;
+    }
+
+    if (dockHeight > prevDockHeight) {
+      ensureActiveElementUncovered();
     }
   }
 
@@ -1400,7 +1440,7 @@
 
   function syncUI() {
     if (!data) return;
-    if ((audio.readyState < 1 && pendingSeekTarget !== null) || audioLoadFailed || audio.error) {
+    if (pendingSeekTarget !== null || audioLoadFailed || audio.error) {
       return;
     }
     const t = audio.currentTime;
@@ -1491,6 +1531,10 @@
       audio.removeEventListener("loadedmetadata", pendingSeekHandler);
       pendingSeekHandler = null;
     }
+    if (pendingSeekedHandler) {
+      audio.removeEventListener("seeked", pendingSeekedHandler);
+      pendingSeekedHandler = null;
+    }
     pendingSeekTarget = null;
     pendingSeekToken += 1;
   }
@@ -1555,37 +1599,66 @@
   function seekTo(targetSec, autoplay) {
     const clamped = Math.max(0, targetSec);
     lastRequestedSeekSec = clamped;
-    if (pendingSeekHandler) {
-      audio.removeEventListener("loadedmetadata", pendingSeekHandler);
-      pendingSeekHandler = null;
-    }
-    const token = ++pendingSeekToken;
+    clearPendingSeek();
+    const token = pendingSeekToken;
     if (audioLoadFailed || audio.error) {
       audioLoadFailed = false;
       audio.load();
     }
     if (audio.readyState >= 1) {
-      pendingSeekTarget = null;
       audio.currentTime = clamped;
       syncUI();
       if (autoplay) safePlay();
       return;
     }
     pendingSeekTarget = clamped;
-    const applySeek = () => {
-      pendingSeekHandler = null;
+
+    const finishPendingSeek = () => {
+      if (token !== pendingSeekToken) return;
+      if (pendingSeekedHandler) {
+        audio.removeEventListener("seeked", pendingSeekedHandler);
+        pendingSeekedHandler = null;
+      }
       pendingSeekTarget = null;
-      audio.currentTime = clamped;
       syncUI();
     };
+
+    const startSeek = () => {
+      if (token !== pendingSeekToken) return;
+      const target =
+        Number.isFinite(audio.duration) && audio.duration > 0
+          ? Math.min(clamped, audio.duration)
+          : clamped;
+      pendingSeekTarget = target;
+      if (pendingSeekedHandler) {
+        audio.removeEventListener("seeked", pendingSeekedHandler);
+        pendingSeekedHandler = null;
+      }
+      pendingSeekedHandler = finishPendingSeek;
+      audio.addEventListener("seeked", finishPendingSeek, { once: true });
+      audio.currentTime = target;
+      if (!audio.seeking && Math.abs(audio.currentTime - target) <= 0.35) {
+        finishPendingSeek();
+      }
+    };
+
+    const applySeek = () => {
+      pendingSeekHandler = null;
+      startSeek();
+    };
+
     pendingSeekHandler = applySeek;
     audio.addEventListener("loadedmetadata", applySeek, { once: true });
     if (autoplay) {
       // Trigger play synchronously inside user gesture for iOS Safari
       safePlay(() => {
-        if (token === pendingSeekToken && Math.abs(audio.currentTime - clamped) > 0.35) {
-          audio.currentTime = clamped;
-          syncUI();
+        if (
+          token === pendingSeekToken &&
+          audio.readyState >= 1 &&
+          !audio.seeking &&
+          Math.abs(audio.currentTime - clamped) > 0.35
+        ) {
+          startSeek();
         }
       });
     } else if (audio.networkState !== HTMLMediaElement.NETWORK_LOADING) {
@@ -1681,7 +1754,7 @@
 
   function seekRelative(deltaSec) {
     const dur = getAudioDuration();
-    const baseTime = audio.readyState < 1 && pendingSeekTarget !== null ? pendingSeekTarget : audio.currentTime;
+    const baseTime = pendingSeekTarget !== null ? pendingSeekTarget : audio.currentTime;
     const target = Math.max(0, Math.min(dur || Infinity, baseTime + deltaSec));
     seekTo(target, !audio.paused);
   }
